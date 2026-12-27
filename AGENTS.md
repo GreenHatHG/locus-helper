@@ -35,6 +35,7 @@
 3. **工具链迁移到最新稳定版**（提交 `bdd0a54`）：Gradle 9.9.4、AGP 9.5.3（内置 Kotlin，`kotlin.android` 插件与 `kotlinOptions` 已删）、Kotlin 2.5.0、compileSdk 37.1（Compose ui 1.13.1 的硬要求）、targetSdk 37、minSdk 26 不变、Compose BOM 2026.12.00、activity-compose 1.13.1。注意：最新 BOM/activity 的版本要求会随工具链变动，升级前先查 AAR 元数据。
 4. **沙箱环境**：`~/.android` 与 `$ANDROID_HOME` 已开放读写，旧 workaround（keystore 覆盖、`ANDROID_AVD_HOME`、SDK 符号链接克隆）已全部删除（提交 `079334b`）；platform 37.0/37.1 已装入原 SDK；新建测试 AVD `locus-test-api33`（1080x2400/420dpi，avdmanager 创建，已在 config 中固定 `hw.cpu.arch=arm64`）；Locus 测试基线用 `~/test/Locus4.37.1.1_纠偏_search_ported.apk`（用户指定）。
 5. **自动化回归通过**（emulator-5554）：SAF 多选、创建场景（18-24 秒，1 轨迹 + 2 航点）、复用场景（10.3 秒，零重复创建）。注意：同名内容重复导入会触发 Locus 原生 IGNORE/SKIP/OVERWRITE 冲突对话框（需手动处理）；My Library 父文件夹是展开渲染，删除选中行可能连父文件夹一起删。
+6. **数据链路打通：SAF → 解析 → 导出 → 无障碍导入**（单元 ③）：新增 `data/export/GpxExporter.kt`（IR → GPX 1.1，XmlSerializer，wpt/rte/trk+trkseg，保留 ele/time/name/desc）和 `data/GpxImportPreparer.kt`（SAF Uri → GpxParser → 导出 `cacheDir/import-*.gpx`，单文件 try/catch，失败不影响其他文件）。`MainActivity` 逐个显示解析结果（`N objects, M warnings` / `FAILED: 原因`），只把解析成功的文件交给无障碍流程（路径用 `\n` 拼接存 prefs 键 `gpx_paths`）。`LocusAutomationService` 新增 `WAIT_IMPORT` 状态：导入对话框消失稳定 3 秒后自动发下一个文件，文件夹只建一次，每个文件独立 120 秒预算（进入 WAIT_IMPORT 时重置 `startedAt`）。内置 TEST_GPX 已删除。新增 GpxExporter 往返单测（共 9 个 JUnit 全过），独立验证器 17 项对抗输入检查通过；多文件端到端模拟器回归尚未跑。踩坑：compileSdk 37.1 的 android.jar 上 `putStringArrayList`/`getStringArrayList` 编译不解析，改用 `joinToString("\n")` + `split('\n')`；导出器用 `XmlPullParserFactory.newSerializer()` 而非 `android.util.Xml`（JVM 单测可用）。
 
 ## 无障碍流程阶段（2026-12-25 ~ 12-27）
 
@@ -54,7 +55,7 @@
 
 2026-12-27（晚）收尾：复用路径（文件夹已存在）回归已通过（480x800，21.5 秒，零重复创建）；新增 scroll-and-search——`stepLibPrep` 创建前先向下翻页搜索（phase 0 已实测，up 后回到列表顶部），再向上翻页兜底（phase 1，当前 Locus 恢复行为下不可达，纯防御）；导入选择器 `driveBrowserToward` 返回 Missing 前也翻页搜索。列表末尾检测用可见行签名对比，不信任 `ACTION_SCROLL_FORWARD` 返回值。实测：目标在折叠下方时翻 4 页找到，25.6 秒完成，无重复。详见 `docs/ai-context/handovers/20261225-locus-accessibility-import.md`。
 
-待办：整体仍处于 PoC 阶段。P0 中 SAF 多文件选择（单元 ①）和 GPX 解析器 + IR（单元 ②）已完成，下一步是单元 ③：把无障碍导入数据源从内置 TEST_GPX 换成 SAF 选中的真实文件（解析失败单文件报错、不影响其他文件）；KML/KMZ 解析、分类器、导出器尚未开始。
+待办：整体仍处于 PoC 阶段。P0 中 SAF 多文件选择（单元 ①）、GPX 解析器 + IR（单元 ②）、数据链路打通（单元 ③，代码与单测完成，模拟器多文件端到端待跑）已完成；下一步：KML/KMZ 解析、路线识别与分类器、分组导出器。遗留：cacheDir 里 `import-*.gpx` 不清理；0 objects 的 GPX 仍会进导入队列。
 
 Locus API PoC 结果：`ActionFiles.importFileLocus(...)` 可以打开导入确认流程，但公开 API 没有创建 Library 文件夹或指定目标文件夹的参数。中文 Locus 4.37.1.1 模拟器测试确认：可以创建 `LocusHelperTest`，在导入页面选择它，并导入一个包含一条轨迹和两个地点的 GPX。该测试先使用 ADB 点击完成，现在由可选的 `AccessibilityService` 实现。
 
