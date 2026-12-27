@@ -26,15 +26,6 @@ android {
     buildFeatures {
         compose = true
     }
-
-    signingConfigs {
-        getByName("debug") {
-            // Optional user-local override; needed in sandboxes where ~/.android is read-only.
-            (project.findProperty("locusHelperDebugKeystore") as String?)?.let {
-                storeFile = file(it)
-            }
-        }
-    }
 }
 
 dependencies {
