@@ -20,7 +20,10 @@ class LocusAutomationService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var parentFolder = "Locus Helper"
     private var routeFolder = "LocusHelperTest"
+    private var gpxPaths = listOf<String>()
+    private var gpxIndex = 0
     private var gpxPath = ""
+    private var waitingImportSince = 0L
     private var state = State.START
     private var configured = false
     private var startedAt = 0L
@@ -58,7 +61,7 @@ class LocusAutomationService : AccessibilityService() {
     private val createdAtMs = mutableMapOf<String, Long>()
 
     private enum class State {
-        START, LIB_PREP, LIB_CREATE, LIB_AFTER_CREATE, PICK_TARGET, VERIFY_TARGET, DONE
+        START, LIB_PREP, LIB_CREATE, LIB_AFTER_CREATE, PICK_TARGET, VERIFY_TARGET, WAIT_IMPORT, DONE
     }
 
     private enum class CreatePhase { OPEN_FORM, CLICK_NEW_FOLDER, OPEN_PARENT_PICKER, PICK_PARENT, WAIT_PARENT_FIELD, SET_NAME, SUBMIT }
@@ -311,7 +314,10 @@ class LocusAutomationService : AccessibilityService() {
         if (!prefs.getBoolean(KEY_PENDING, false)) return false
         parentFolder = prefs.getString(EXTRA_PARENT_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "Locus Helper"
         routeFolder = prefs.getString(EXTRA_ROUTE_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "LocusHelperTest"
-        gpxPath = prefs.getString(EXTRA_GPX_PATH, null).orEmpty()
+        gpxPaths = prefs.getString(EXTRA_GPX_PATHS, null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+        gpxIndex = 0
+        gpxPath = gpxPaths.firstOrNull().orEmpty()
+        waitingImportSince = 0L
         prefs.edit().putBoolean(KEY_PENDING, false).apply()
         state = State.START
         announcedState = null
@@ -381,6 +387,7 @@ class LocusAutomationService : AccessibilityService() {
             State.START -> stepStart(ui)
             State.PICK_TARGET -> stepPickTarget(ui)
             State.VERIFY_TARGET -> stepVerifyTarget(ui)
+            State.WAIT_IMPORT -> stepWaitImport(ui)
             State.LIB_PREP -> stepLibPrep(ui)
             State.LIB_CREATE -> stepLibCreate(ui)
             State.LIB_AFTER_CREATE -> stepLibAfterCreate(ui)
@@ -441,14 +448,46 @@ class LocusAutomationService : AccessibilityService() {
         }
     }
 
+    // Waits for the user to confirm the native import dialog; once it is gone and the
+    // screen stays stable, the next prepared GPX is handed to Locus the same way.
+    private fun stepWaitImport(ui: UiSnapshot) {
+        if (ui.isImportDialog || ui.isPicker) {
+            waitingImportSince = 0L
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (waitingImportSince == 0L) {
+            waitingImportSince = now
+            return
+        }
+        if (now - waitingImportSince < 3000) return
+        gpxIndex++
+        if (gpxIndex >= gpxPaths.size) {
+            notifyUser("All ${gpxPaths.size} file(s) handed to Locus.")
+            state = State.DONE
+            configured = false
+            return
+        }
+        gpxPath = gpxPaths[gpxIndex]
+        announce("Importing file ${gpxIndex + 1}/${gpxPaths.size}")
+        waitingImportSince = 0L
+        beginImport()
+        state = State.PICK_TARGET
+    }
+
     private fun stepVerifyTarget(ui: UiSnapshot) {
         when {
             ui.isImportDialog -> {
                 val actual = ui.editFields.firstOrNull()?.text?.toString()?.trim()
                 if (actual == routeFolder) {
-                    notifyUser("Folder selected. Confirm the import in Locus.")
-                    state = State.DONE
-                    configured = false
+                    notifyUser(
+                        "File ${gpxIndex + 1}/${gpxPaths.size} ready. Confirm the import in Locus."
+                    )
+                    waitingImportSince = 0L
+                    // The 120s budget covers one file; user-paced native confirmation
+                    // must not eat into the next file's share.
+                    startedAt = SystemClock.elapsedRealtime()
+                    state = State.WAIT_IMPORT
                 } else {
                     verifyRetries++
                     if (verifyRetries > 3) {
@@ -859,7 +898,7 @@ class LocusAutomationService : AccessibilityService() {
 
     private fun beginImport() {
         if (gpxPath.isEmpty()) {
-            fail("GPX file was not found")
+            fail("GPX file was not found (index $gpxIndex of ${gpxPaths.size})")
             return
         }
         announce("准备发送 GPX 到 Locus")
@@ -909,6 +948,7 @@ class LocusAutomationService : AccessibilityService() {
                 State.LIB_PREP -> "正在检查库文件夹"
                 State.LIB_CREATE -> "正在创建文件夹：$createName"
                 State.LIB_AFTER_CREATE -> "文件夹已提交，返回列表"
+                State.WAIT_IMPORT -> "等待导入确认（第 ${gpxIndex + 1}/${gpxPaths.size} 个文件）"
                 State.DONE -> "无障碍流程结束"
             }
         )
@@ -978,6 +1018,7 @@ class LocusAutomationService : AccessibilityService() {
         const val EXTRA_PARENT_FOLDER = "parent_folder"
         const val EXTRA_ROUTE_FOLDER = "route_folder"
         const val EXTRA_GPX_PATH = "gpx_path"
+        const val EXTRA_GPX_PATHS = "gpx_paths"
         const val PREFS_NAME = "locus_automation"
         const val KEY_PENDING = "pending"
         private const val TAG = "LocusAutomation"
