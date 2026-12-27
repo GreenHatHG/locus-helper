@@ -1,6 +1,6 @@
 ---
 created_at: 2026-12-26
-updated_at: 2026-12-27
+updated_at: 2026-12-28
 topic: android-a11y-emulator-testing
 status: resolved
 affected_modules: [AccessibilityService, test tooling, emulator, build]
@@ -93,7 +93,14 @@ Debugging `LocusAutomationService` needed a way to drive and observe another app
   ```
   Node bounds rescale, so a correct structural click layer needs no code change. Verified: the same flow produced taps at `(73,2200)` and `(382,339)` at 1080x2400, and `(52,1137)` and `(275,219)` at 720x1280, and completed both times.
 
-  Create AVDs in this sandbox (avdmanager is blocked; hand-write the AVD):
+  Create AVDs in this sandbox (UPDATED 2026-12-28: `~/.android` is writable now and avdmanager works; prefer:
+  ```bash
+  "$ANDROID_HOME/cmdline-tools/17.0/bin/avdmanager" create avd -n <name> \
+    -k "system-images;android-33;default;arm64-v8a" -d pixel_5 --force
+  ```
+  avdmanager honors `ANDROID_USER_HOME`; if set, move the `.avd` dir to `~/.android/avd` and fix `path=` in the `.ini`. Keep `hw.cpu.arch=arm64` — a hand-written config without it dies with "CPU Architecture 'arm' is not supported by the QEMU2 emulator".
+
+  Old recipe (read-only era; kept for reference):
   ```bash
   export ANDROID_AVD_HOME=/tmp/locus-avd-home/avd   # ~/.android/avd is read-only here
   SYSIMG=~/.local/share/mise/installs/android-sdk/17.0/system-images/android-33/default/arm64-v8a
@@ -131,5 +138,5 @@ Debugging `LocusAutomationService` needed a way to drive and observe another app
 - NEVER run `uiautomator dump` while the LocusAutomationService flow is live — it rebinds and resets the service. Dump before or after a run only.
 - NEVER assume ESC closes the soft keyboard; use BACK (`input keyevent 4`).
 - NEVER judge IME visibility from the window list alone; check `mHasSurface`.
-- ALWAYS set `ANDROID_AVD_HOME` to a writable path in this sandbox; `~/.android/avd` and the mise SDK dir are read-only.
+- (UPDATED 2026-12-28) `~/.android/avd` and the SDK dir are writable now — default locations work. Re-verify writability if a new "Operation not permitted" appears; the sandbox profile can change between sessions.
 - `qmdr` fails in this sandbox (`SQLiteError: unable to open database file`); use `ls docs/ai-context/handovers/` for doc lookup instead.

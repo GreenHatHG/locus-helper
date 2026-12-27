@@ -26,7 +26,16 @@
 导入并检查结果
 ```
 
-# 当前进度（2026-12-27）
+# 当前进度（2026-12-28）
+
+2026-12-28 新增：
+
+1. **SAF 多文件选择 + Compose UI**（单元 ①）：`MainActivity` 重写为 Material3 Compose，`OpenMultipleDocuments` 多选文件并显示名称/大小。SAF 选择的文件尚未接入导入流程（数据源仍是内置 TEST_GPX，单元 ③ 接入）。提交 `01a02eb`。
+2. **工具链迁移到最新稳定版**（提交 `bdd0a54`）：Gradle 9.9.4、AGP 9.5.3（内置 Kotlin，`kotlin.android` 插件与 `kotlinOptions` 已删）、Kotlin 2.5.0、compileSdk 37.1（Compose ui 1.13.1 的硬要求）、targetSdk 37、minSdk 26 不变、Compose BOM 2026.12.00、activity-compose 1.13.1。注意：最新 BOM/activity 的版本要求会随工具链变动，升级前先查 AAR 元数据。
+3. **沙箱环境**：`~/.android` 与 `$ANDROID_HOME` 已开放读写，旧 workaround（keystore 覆盖、`ANDROID_AVD_HOME`、SDK 符号链接克隆）已全部删除（提交 `079334b`）；platform 37.0/37.1 已装入原 SDK；新建测试 AVD `locus-test-api33`（1080x2400/420dpi，avdmanager 创建，已在 config 中固定 `hw.cpu.arch=arm64`）；Locus 测试基线用 `~/test/Locus4.37.1.1_纠偏_search_ported.apk`（用户指定）。
+4. **自动化回归通过**（emulator-5554）：SAF 多选、创建场景（18-24 秒，1 轨迹 + 2 航点）、复用场景（10.3 秒，零重复创建）。注意：同名内容重复导入会触发 Locus 原生 IGNORE/SKIP/OVERWRITE 冲突对话框（需手动处理）；My Library 父文件夹是展开渲染，删除选中行可能连父文件夹一起删。
+
+## 无障碍流程阶段（2026-12-25 ~ 12-27）
 
 当前状态：`AccessibilityService` 全流程（地图 → 主菜单 → 我的库 → 创建/复用父文件夹与路线文件夹 → Locus API 导入 → 选择文件夹 → 停在手动「导入」确认）在 4 种分辨率上端到端通过，中文和英文 UI 均已验证：
 
@@ -40,11 +49,11 @@
 3. IME 冻结：对话框→表单切换期间重复点击「新建文件夹」行，gesture fallback 落到表单名称字段，输入法抢占窗口焦点导致流程静默卡死 76 秒。修复：3 秒重点击防抖 + `step()` 检测 `inputmethod` 包占用焦点时按 BACK 关闭输入法。
 4. 冗余点击优化：创建文件夹时若只读的「上级文件夹」字段已预填目标父文件夹（`根文件夹` 或上级名称），跳过「点字段 → 打开选择器 → 确认」三步，每次创建节省 3 次点击。
 
-测试工具：`scripts/emulator_resolution_test.py`（分辨率回归驱动）。注意：AVD 需通过 `ANDROID_AVD_HOME` 放到可写目录（本沙箱 `~/.android/avd` 只读）；流程运行中禁止 `uiautomator dump`（会导致服务重绑并重置状态机）。
+测试工具：`scripts/emulator_resolution_test.py`（分辨率回归驱动）。注意：流程运行中禁止 `uiautomator dump`（会导致服务重绑并重置状态机）；每次 `adb install -r` 后必须重新启用无障碍服务。
 
 2026-12-27（晚）收尾：复用路径（文件夹已存在）回归已通过（480x800，21.5 秒，零重复创建）；新增 scroll-and-search——`stepLibPrep` 创建前先向下翻页搜索（phase 0 已实测，up 后回到列表顶部），再向上翻页兜底（phase 1，当前 Locus 恢复行为下不可达，纯防御）；导入选择器 `driveBrowserToward` 返回 Missing 前也翻页搜索。列表末尾检测用可见行签名对比，不信任 `ACTION_SCROLL_FORWARD` 返回值。实测：目标在折叠下方时翻 4 页找到，25.6 秒完成，无重复。详见 `docs/ai-context/handovers/20261225-locus-accessibility-import.md`。
 
-待办：整体仍处于 PoC 阶段，P0 中的 SAF 多文件导入、统一数据模型、分类器、导出器尚未开始。无障碍流程的下一步是接入真实的 SAF 多文件导入数据源。
+待办：整体仍处于 PoC 阶段。P0 中 SAF 多文件选择已完成（单元 ①），下一步是单元 ② GPX 解析器 + 统一数据模型（IR），然后单元 ③ 把无障碍导入数据源从内置 TEST_GPX 换成真实选中的文件；分类器、导出器尚未开始。
 
 Locus API PoC 结果：`ActionFiles.importFileLocus(...)` 可以打开导入确认流程，但公开 API 没有创建 Library 文件夹或指定目标文件夹的参数。中文 Locus 4.37.1.1 模拟器测试确认：可以创建 `LocusHelperTest`，在导入页面选择它，并导入一个包含一条轨迹和两个地点的 GPX。该测试先使用 ADB 点击完成，现在由可选的 `AccessibilityService` 实现。
 
