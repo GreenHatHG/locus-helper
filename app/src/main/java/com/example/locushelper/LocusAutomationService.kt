@@ -43,6 +43,10 @@ class LocusAutomationService : AccessibilityService() {
     private var pickerConfirmAt = 0L
     private var missingScrolls = 0
     private var lastMissingSig = ""
+    private var libScrolls = 0
+    private var libScrollPhase = 0
+    private var libRowsSig = ""
+    private var lastScrollAt = 0L
     private val createdNames = mutableSetOf<String>()
     private var verifyRetries = 0
     private var submittedAt = 0L
@@ -316,6 +320,10 @@ class LocusAutomationService : AccessibilityService() {
         lastSetTextAt = 0L
         missingScrolls = 0
         lastMissingSig = ""
+        libScrolls = 0
+        libScrollPhase = 0
+        libRowsSig = ""
+        lastScrollAt = 0L
         createdNames.clear()
         createdAtMs.clear()
         verifyRetries = 0
@@ -490,6 +498,9 @@ class LocusAutomationService : AccessibilityService() {
         if (row != null) {
             libMissCount = 0
             libMissKey = ""
+            libScrolls = 0
+            libScrollPhase = 0
+            libRowsSig = ""
             if (crumbs.isEmpty()) {
                 if (clickNodeOrParent(row)) throttleClick()
             } else {
@@ -505,10 +516,12 @@ class LocusAutomationService : AccessibilityService() {
             libMissCount = 0
         }
         libMissCount++
-        if (libMissCount < 6) return
+        if (libMissCount < 6 && libScrolls == 0) return
+        // The row may sit below the fold; page through the list before creating a duplicate.
+        if (tryScrollForMissing(ui, targetName)) return
         val lastCreate = createdAtMs[targetName] ?: 0L
         if (targetName in createdAtMs) {
-            if (SystemClock.elapsedRealtime() - lastCreate < 10000) return
+            if (SystemClock.elapsedRealtime() - lastCreate < 15000) return
             fail("无法创建文件夹：$targetName")
             return
         }
@@ -678,6 +691,9 @@ class LocusAutomationService : AccessibilityService() {
         if (now - submittedAt < 1200) return
         missingScrolls = 0
         lastMissingSig = ""
+        libScrolls = 0
+        libScrollPhase = 0
+        libRowsSig = ""
         state = State.LIB_PREP
     }
 
@@ -731,22 +747,53 @@ class LocusAutomationService : AccessibilityService() {
             missingScrolls = 0
         }
         missingScrolls++
-        if (missingScrolls < 7) return BrowserAction.Waiting
+        if (missingScrolls < 4) return BrowserAction.Waiting
+        if (ui.filter { it.isScrollable }.isEmpty()) return BrowserAction.Missing(nextName)
+        // Picker lists scroll too; page through before declaring the folder missing.
+        if (missingScrolls < 12 && scrollListDown(ui)) return BrowserAction.Waiting
         return BrowserAction.Missing(nextName)
     }
 
-    private fun scrollListForMore(ui: UiSnapshot, key: String = ui.crumbs.toString()): Boolean {
-        val sig = key + "|" + ui.folderRows.map { it.second }.joinToString(",")
-        if (sig != lastMissingSig) {
-            lastMissingSig = sig
-            missingScrolls = 0
+    // Searches the visible list for a missing target row: phase 0 pages down to the
+    // end, phase 1 pages back up to the top (My Library reopens at its last viewed
+    // position, so the row can be either side). True while the search is still
+    // running; false when exhausted so a truly absent folder falls through to creation.
+    private fun tryScrollForMissing(ui: UiSnapshot, targetName: String): Boolean {
+        if (libScrollPhase > 1) return false
+        val rowsSig = ui.folderRows.joinToString(",") { it.second }
+        if (libScrolls > 0 && rowsSig == libRowsSig) {
+            Log.d(TAG, "library list scroll phase $libScrollPhase exhausted, '$targetName' absent")
+            libScrollPhase++
+            libScrolls = 0
+            libRowsSig = ""
+            return libScrollPhase <= 1
         }
-        if (missingScrolls >= 6) return false
+        if (libScrolls >= MAX_LIST_SCROLLS) {
+            libScrollPhase++
+            libScrolls = 0
+            libRowsSig = ""
+            return libScrollPhase <= 1
+        }
         val scrollable = ui.filter { it.isScrollable }.firstOrNull() ?: return false
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastScrollAt < 450) return true
+        val action = if (libScrollPhase == 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        if (!scrollable.performAction(action)) return false
+        libScrolls++
+        libRowsSig = rowsSig
+        lastScrollAt = now
+        Log.d(TAG, "'$targetName' not visible, scrolling library list (phase $libScrollPhase, $libScrolls)")
+        return true
+    }
+
+    private fun scrollListDown(ui: UiSnapshot): Boolean {
+        val scrollable = ui.filter { it.isScrollable }.firstOrNull() ?: return false
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastScrollAt < 450) return true
         if (!scrollable.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return false
-        missingScrolls++
-        lastClickAt = SystemClock.elapsedRealtime()
-        Log.d(TAG, "scrolled folder list ($missingScrolls)")
+        lastScrollAt = now
+        Log.d(TAG, "scrolled picker list ($missingScrolls)")
         return true
     }
 
@@ -936,6 +983,7 @@ class LocusAutomationService : AccessibilityService() {
         private const val TAG = "LocusAutomation"
         private const val TIMEOUT_MS = 120_000L
         private const val CLICK_COOLDOWN_MS = 750L
+        private const val MAX_LIST_SCROLLS = 8
 
         private val LIBRARY_LABELS = listOf("我的库", "My library", "My Library")
         private val PARENT_LABELS = listOf("上级文件夹", "Parent folder")

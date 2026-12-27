@@ -41,6 +41,8 @@ Debugging `LocusAutomationService` needed a way to drive and observe another app
   - **Failure Reason**: `Error: AVD not created. null` — the sandbox blocks writes to `~/.android/avd`, the mise SDK dir (no `skins/`, read-only), and skin lookup fails. Also `avdmanager list device` has no `pixel_6`/`nexus_s` ids in this cmdline-tools build.
 - **Attempt**: Test only at the previously verified resolutions.
   - **Failure Reason**: Resolution bugs hid. At 480x800/240dpi the FAB top-edge ratio check missed by 20px and the flow stalled (fixed in the service, see 20261225-locus-accessibility-import.md). Test at least one short screen and one very tall screen.
+- **Attempt**: Parse the result of `uiautomator dump` immediately after a UI action.
+  - **Failure Reason**: The dump transiently returns an empty file (`ParseError: no element found: line 1, column 0`), hit twice in one session. Sleep ~2-3 s and re-dump; the retry succeeds.
 
 ## 3. Decision & Verified Solution
 
