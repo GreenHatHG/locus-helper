@@ -1,0 +1,36 @@
+package com.example.locushelper.data.model
+
+import java.time.Instant
+
+/** Unified intermediate representation (IR) shared by all parsers and future exporters. */
+data class GeoPoint(
+    val lat: Double,
+    val lon: Double,
+    val ele: Double? = null,
+    val time: Instant? = null,
+    val name: String? = null,
+    val desc: String? = null,
+)
+
+sealed interface GeoObject {
+    val name: String?
+
+    data class Waypoint(val point: GeoPoint) : GeoObject {
+        override val name: String? get() = point.name
+    }
+
+    /** GPX `<rte>`: planned route made of route points. */
+    data class Route(override val name: String?, val desc: String? = null, val points: List<GeoPoint>) : GeoObject
+
+    /** GPX `<trk>`: recorded track. Segments are preserved, never merged. */
+    data class Track(override val name: String?, val segments: List<TrackSegment>) : GeoObject
+}
+
+data class TrackSegment(val points: List<GeoPoint>)
+
+data class GeoFile(
+    val sourceName: String,
+    val objects: List<GeoObject>,
+    /** Non-fatal issues (unknown elements, unparsable fields). Content is kept, problem is reported. */
+    val warnings: List<String> = emptyList(),
+)

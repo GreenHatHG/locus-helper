@@ -35,4 +35,9 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("com.github.asamm.locus-api:locus-api-android:0.11.1")
+
+    testImplementation("junit:junit:4.13.2")
+    // XmlPullParser API + impl for JVM unit tests (Android bundles them, plain JVM does not).
+    testImplementation("xmlpull:xmlpull:1.1.3.1")
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
 }
