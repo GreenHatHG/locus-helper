@@ -1,0 +1,11 @@
+plugins {
+    id("com.android.application") version "8.7.3" apply false
+    id("org.jetbrains.kotlin.android") version "2.2.21" apply false
+}
+
+buildscript {
+    repositories {
+        google()
+        maven("https://repo.huaweicloud.com/repository/maven")
+    }
+}
