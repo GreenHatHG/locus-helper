@@ -26,6 +26,26 @@
 导入并检查结果
 ```
 
+# 当前进度（2026-12-27）
+
+当前状态：`AccessibilityService` 全流程（地图 → 主菜单 → 我的库 → 创建/复用父文件夹与路线文件夹 → Locus API 导入 → 选择文件夹 → 停在手动「导入」确认）在 4 种分辨率上端到端通过，中文和英文 UI 均已验证：
+
+- 1080x2400/420dpi、720x1280/300dpi（2026-12-26）。
+- 1440x3200/560dpi、480x800/240dpi（2026-12-27，全新 AVD，验证耗时 25-33 秒/次）。
+
+本次修复的 bug（详见 `docs/ai-context/handovers/20261225-locus-accessibility-import.md`）：
+
+1. 英文 UI 标签匹配：Material 按钮渲染为大写（`ADD`/`SELECT`/`START`），表单标题为 `Add new folder`，字段标签为 `Icon & name`。`matchesLabel` 改为忽略大小写，并补充标签列表。
+2. 小屏 FAB 检测：480x800 上 FAB 顶边比 `bottom - 20%` 阈值高 20px 导致永不命中，改用 `centerY`。
+3. IME 冻结：对话框→表单切换期间重复点击「新建文件夹」行，gesture fallback 落到表单名称字段，输入法抢占窗口焦点导致流程静默卡死 76 秒。修复：3 秒重点击防抖 + `step()` 检测 `inputmethod` 包占用焦点时按 BACK 关闭输入法。
+4. 冗余点击优化：创建文件夹时若只读的「上级文件夹」字段已预填目标父文件夹（`根文件夹` 或上级名称），跳过「点字段 → 打开选择器 → 确认」三步，每次创建节省 3 次点击。
+
+测试工具：`scripts/emulator_resolution_test.py`（分辨率回归驱动）。注意：AVD 需通过 `ANDROID_AVD_HOME` 放到可写目录（本沙箱 `~/.android/avd` 只读）；流程运行中禁止 `uiautomator dump`（会导致服务重绑并重置状态机）。
+
+待办：复用路径（文件夹已存在）的回归验证被中断，尚未跑完；My Library 列表滚动后不可见文件夹可能被重复创建，需要 scroll-and-search。整体仍处于 PoC 阶段，P0 中的 SAF 多文件导入、统一数据模型、分类器、导出器尚未开始。
+
+Locus API PoC 结果：`ActionFiles.importFileLocus(...)` 可以打开导入确认流程，但公开 API 没有创建 Library 文件夹或指定目标文件夹的参数。中文 Locus 4.37.1.1 模拟器测试确认：可以创建 `LocusHelperTest`，在导入页面选择它，并导入一个包含一条轨迹和两个地点的 GPX。该测试先使用 ADB 点击完成，现在由可选的 `AccessibilityService` 实现。
+
 # 具体功能
 
 ## 1. 文件导入
@@ -210,7 +230,7 @@ KMZ 输出：
 
 优先使用官方 Locus API 实现数据传递。使用 Android `AccessibilityService` 自动完成 Locus UI 中的文件夹创建和目标文件夹选择。
 
-已验证的中文 Locus 4.37.1.1 流程：
+无障碍自动流程步骤（中文 Locus 4.37.1.1）：
 
 1. 打开 `我的库`。
 2. 复用或创建父文件夹。
@@ -238,12 +258,6 @@ KMZ 输出：
 4. 保留 Locus 原生导入确认流程。
 
 不要写入 Locus 私有数据库，也不要依赖未公开的 Intent extra。
-
-### Locus API PoC 结果
-
-Locus API `ActionFiles.importFileLocus(...)` 可以打开导入确认流程，但公开 API 没有创建 Library 文件夹或指定目标文件夹的参数。
-
-中文 Locus 4.37.1.1 模拟器测试确认：可以创建 `LocusHelperTest`，在导入页面选择它，并导入一个包含一条轨迹和两个地点的 GPX。该测试先使用 ADB 点击完成，现在由可选的 `AccessibilityService` 实现。
 
 ## 8. 数据完整性与异常处理
 
