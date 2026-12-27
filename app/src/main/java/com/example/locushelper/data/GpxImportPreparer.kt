@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.locushelper.data.export.GpxExporter
 import com.example.locushelper.data.parser.GpxParser
+import com.example.locushelper.data.parser.KmlParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -53,7 +54,13 @@ class GpxImportPreparer(private val context: Context) {
     private fun parseAndExport(uri: Uri, name: String): FileStatus {
         val content = context.contentResolver.openInputStream(uri)
             ?: return FileStatus.Failed("无法读取文件内容")
-        val geoFile = content.reader().use { GpxParser(name).parse(it) }
+        val geoFile = content.reader().use { reader ->
+            when {
+                name.endsWith(".kml", ignoreCase = true) -> KmlParser(name).parse(reader)
+                name.endsWith(".gpx", ignoreCase = true) -> GpxParser(name).parse(reader)
+                else -> throw IllegalArgumentException("不支持的文件类型（需要 .gpx 或 .kml）")
+            }
+        }
         if (geoFile.objects.isEmpty()) return FileStatus.Empty
         val out = File(context.cacheDir, "import-${System.nanoTime()}.gpx")
         GpxExporter().export(geoFile, out)

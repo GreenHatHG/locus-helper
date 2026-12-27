@@ -15,15 +15,30 @@ data class GeoPoint(
 sealed interface GeoObject {
     val name: String?
 
-    data class Waypoint(val point: GeoPoint) : GeoObject {
+    /** Enclosing KML Folder names, outermost first. Empty for GPX sources. */
+    val folderPath: List<String> get() = emptyList()
+
+    data class Waypoint(
+        val point: GeoPoint,
+        override val folderPath: List<String> = emptyList(),
+    ) : GeoObject {
         override val name: String? get() = point.name
     }
 
     /** GPX `<rte>`: planned route made of route points. */
-    data class Route(override val name: String?, val desc: String? = null, val points: List<GeoPoint>) : GeoObject
+    data class Route(
+        override val name: String?,
+        val desc: String? = null,
+        val points: List<GeoPoint>,
+        override val folderPath: List<String> = emptyList(),
+    ) : GeoObject
 
     /** GPX `<trk>`: recorded track. Segments are preserved, never merged. */
-    data class Track(override val name: String?, val segments: List<TrackSegment>) : GeoObject
+    data class Track(
+        override val name: String?,
+        val segments: List<TrackSegment>,
+        override val folderPath: List<String> = emptyList(),
+    ) : GeoObject
 }
 
 data class TrackSegment(val points: List<GeoPoint>)
