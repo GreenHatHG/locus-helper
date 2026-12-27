@@ -42,7 +42,9 @@
 
 测试工具：`scripts/emulator_resolution_test.py`（分辨率回归驱动）。注意：AVD 需通过 `ANDROID_AVD_HOME` 放到可写目录（本沙箱 `~/.android/avd` 只读）；流程运行中禁止 `uiautomator dump`（会导致服务重绑并重置状态机）。
 
-待办：复用路径（文件夹已存在）的回归验证被中断，尚未跑完；My Library 列表滚动后不可见文件夹可能被重复创建，需要 scroll-and-search。整体仍处于 PoC 阶段，P0 中的 SAF 多文件导入、统一数据模型、分类器、导出器尚未开始。
+2026-12-27（晚）收尾：复用路径（文件夹已存在）回归已通过（480x800，21.5 秒，零重复创建）；新增 scroll-and-search——`stepLibPrep` 创建前先向下翻页搜索（phase 0 已实测，up 后回到列表顶部），再向上翻页兜底（phase 1，当前 Locus 恢复行为下不可达，纯防御）；导入选择器 `driveBrowserToward` 返回 Missing 前也翻页搜索。列表末尾检测用可见行签名对比，不信任 `ACTION_SCROLL_FORWARD` 返回值。实测：目标在折叠下方时翻 4 页找到，25.6 秒完成，无重复。详见 `docs/ai-context/handovers/20261225-locus-accessibility-import.md`。
+
+待办：整体仍处于 PoC 阶段，P0 中的 SAF 多文件导入、统一数据模型、分类器、导出器尚未开始。无障碍流程的下一步是接入真实的 SAF 多文件导入数据源。
 
 Locus API PoC 结果：`ActionFiles.importFileLocus(...)` 可以打开导入确认流程，但公开 API 没有创建 Library 文件夹或指定目标文件夹的参数。中文 Locus 4.37.1.1 模拟器测试确认：可以创建 `LocusHelperTest`，在导入页面选择它，并导入一个包含一条轨迹和两个地点的 GPX。该测试先使用 ADB 点击完成，现在由可选的 `AccessibilityService` 实现。
 
