@@ -68,6 +68,7 @@ class MainActivity : ComponentActivity() {
         val filePicker = rememberLauncherForActivityResult(
             ActivityResultContracts.OpenMultipleDocuments(),
         ) { uris ->
+            preparer.clearStaleImports()
             selectedFiles = emptyList()
             preparing = uris.isNotEmpty()
             scope.launch {
@@ -102,7 +103,7 @@ class MainActivity : ComponentActivity() {
             )
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { filePicker.launch(arrayOf("*/*")) }) {
-                    Text("Select GPX files")
+                    Text("Select GPX/KML files")
                 }
                 OutlinedButton(onClick = {
                     context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -146,6 +147,7 @@ class MainActivity : ComponentActivity() {
     private fun describeStatus(status: FileStatus): String = when (status) {
         is FileStatus.Parsed -> "${status.objectCount} objects" +
             (if (status.warnings.isNotEmpty()) ", ${status.warnings.size} warning(s)" else "")
+        is FileStatus.Empty -> "no geographic objects, skipped"
         is FileStatus.Failed -> "FAILED: ${status.message}"
     }
 

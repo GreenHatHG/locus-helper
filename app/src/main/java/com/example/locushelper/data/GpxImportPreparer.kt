@@ -18,6 +18,10 @@ class GpxImportPreparer(private val context: Context) {
 
     sealed interface FileStatus {
         data class Parsed(val gpxFile: File, val objectCount: Int, val warnings: List<String>) : FileStatus
+
+        /** File parsed fine but contains no geographic objects; never queued for import. */
+        data object Empty : FileStatus
+
         data class Failed(val message: String) : FileStatus
     }
 
@@ -38,10 +42,19 @@ class GpxImportPreparer(private val context: Context) {
         PreparedFile(uri, name, status)
     }
 
+    /**
+     * Called when a new file selection starts: cache files from the previous batch are
+     * obsolete (the automation service reads paths from prefs, which get overwritten).
+     */
+    fun clearStaleImports() {
+        context.cacheDir.listFiles { f -> f.name.startsWith("import-") }?.forEach { it.delete() }
+    }
+
     private fun parseAndExport(uri: Uri, name: String): FileStatus {
         val content = context.contentResolver.openInputStream(uri)
             ?: return FileStatus.Failed("无法读取文件内容")
         val geoFile = content.reader().use { GpxParser(name).parse(it) }
+        if (geoFile.objects.isEmpty()) return FileStatus.Empty
         val out = File(context.cacheDir, "import-${System.nanoTime()}.gpx")
         GpxExporter().export(geoFile, out)
         return FileStatus.Parsed(out, geoFile.objects.size, geoFile.warnings)
