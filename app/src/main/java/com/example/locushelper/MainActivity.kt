@@ -1,101 +1,178 @@
 package com.example.locushelper
 
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
-import androidx.core.content.FileProvider
-import locus.api.android.ActionFiles
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import locus.api.android.utils.LocusUtils
 import java.io.File
+import java.util.Locale
 
-class MainActivity : Activity() {
-    private lateinit var status: TextView
-    private lateinit var parentFolder: EditText
-    private lateinit var routeFolder: EditText
+class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        status = TextView(this).apply {
-            text = "Set folder names, enable Accessibility, then start import."
-            textSize = 18f
-            setPadding(32, 32, 32, 16)
+        setContent {
+            MaterialTheme {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    MainScreen()
+                }
+            }
         }
-        parentFolder = EditText(this).apply {
-            hint = "Parent folder"
-            setText("Locus Helper")
-        }
-        routeFolder = EditText(this).apply {
-            hint = "Route folder"
-            setText("LocusHelperTest")
-        }
-        val settingsButton = Button(this).apply {
-            text = "Enable Accessibility"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        }
-        val importButton = Button(this).apply {
-            text = "Create folder and import GPX"
-            setOnClickListener { startAutomation() }
-        }
-        setContentView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(status)
-            addView(parentFolder)
-            addView(routeFolder)
-            addView(settingsButton)
-            addView(importButton)
-        })
     }
 
-    private fun startAutomation() {
-        val locus = LocusUtils.getActiveVersion(this)
-        if (locus == null) {
-            status.text = "Locus Map was not found"
-            return
-        }
-        if (!isAutomationEnabled()) {
-            status.text = "Enable Accessibility for Locus Helper first."
-            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            return
+    @Composable
+    private fun MainScreen() {
+        var status by remember { mutableStateOf("Set folder names, select files, enable Accessibility, then start import.") }
+        var parentFolder by remember { mutableStateOf("Locus Helper") }
+        var routeFolder by remember { mutableStateOf("LocusHelperTest") }
+        var selectedFiles by remember { mutableStateOf<List<Pair<Uri, String>>>(emptyList()) }
+        val context = LocalContext.current
+
+        val filePicker = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenMultipleDocuments(),
+        ) { uris ->
+            selectedFiles = uris.map { it to describeFile(context, it) }
         }
 
-        val gpx = File(cacheDir, "locus-helper-poc.gpx").apply { writeText(TEST_GPX) }
-        getSharedPreferences(LocusAutomationService.PREFS_NAME, MODE_PRIVATE).edit()
-            .putString(LocusAutomationService.EXTRA_PARENT_FOLDER, parentFolder.text.toString().trim())
-            .putString(LocusAutomationService.EXTRA_ROUTE_FOLDER, routeFolder.text.toString().trim())
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(text = status, fontSize = 16.sp)
+            OutlinedTextField(
+                value = parentFolder,
+                onValueChange = { parentFolder = it },
+                label = { Text("Parent folder") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = routeFolder,
+                onValueChange = { routeFolder = it },
+                label = { Text("Route folder") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                    Text("Select GPX files")
+                }
+                OutlinedButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }) {
+                    Text("Enable Accessibility")
+                }
+            }
+            if (selectedFiles.isNotEmpty()) {
+                Text(text = "${selectedFiles.size} file(s) selected:", fontSize = 14.sp)
+                LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    items(selectedFiles, key = { it.first }) { (_, label) ->
+                        Text(
+                            text = label,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                        )
+                    }
+                }
+            }
+            Button(
+                onClick = { status = startAutomation(context, parentFolder, routeFolder) },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Create folder and import GPX")
+            }
+        }
+    }
+
+    private fun startAutomation(context: Context, parentFolderName: String, routeFolderName: String): String {
+        val locus = LocusUtils.getActiveVersion(context)
+        if (locus == null) return "Locus Map was not found"
+        if (!isAutomationEnabled(context)) {
+            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            return "Enable Accessibility for Locus Helper first."
+        }
+
+        val gpx = File(context.cacheDir, "locus-helper-poc.gpx").apply { writeText(TEST_GPX) }
+        context.getSharedPreferences(LocusAutomationService.PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(LocusAutomationService.EXTRA_PARENT_FOLDER, parentFolderName.trim())
+            .putString(LocusAutomationService.EXTRA_ROUTE_FOLDER, routeFolderName.trim())
             .putString(LocusAutomationService.EXTRA_GPX_PATH, gpx.absolutePath)
             .putBoolean(LocusAutomationService.KEY_PENDING, true)
             .apply()
-        val locusIntent = packageManager.getLaunchIntentForPackage(locus.packageName)
-        if (locusIntent == null) {
-            status.text = "Locus Map could not be opened"
-            return
-        }
-        Toast.makeText(this, "已启动无障碍流程，等待 Locus", Toast.LENGTH_SHORT).show()
-        startActivity(locusIntent)
-        status.text = "Automation started. Locus will ask for final import confirmation."
+        val locusIntent = context.packageManager.getLaunchIntentForPackage(locus.packageName)
+            ?: return "Locus Map could not be opened"
+        Toast.makeText(context, "已启动无障碍流程，等待 Locus", Toast.LENGTH_SHORT).show()
+        context.startActivity(locusIntent)
+        return "Automation started. Locus will ask for final import confirmation."
     }
 
-    private fun isAutomationEnabled(): Boolean {
-        val expected = ComponentName(this, LocusAutomationService::class.java).flattenToString()
+    private fun describeFile(context: Context, uri: Uri): String {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val name = cursor.getString(0) ?: uri.lastPathSegment ?: "unknown"
+                val size = cursor.getLong(1)
+                return "$name (${formatSize(size)})"
+            }
+        }
+        return uri.lastPathSegment ?: "unknown"
+    }
+
+    private fun formatSize(bytes: Long): String = when {
+        bytes >= 1 shl 20 -> String.format(Locale.US, "%.1f MB", bytes / 1048576.0)
+        bytes >= 1 shl 10 -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
+        else -> "$bytes B"
+    }
+
+    private fun isAutomationEnabled(context: Context): Boolean {
+        val expected = ComponentName(context, LocusAutomationService::class.java).flattenToString()
         val enabled = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+            context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
         ).orEmpty()
         if (enabled.split(':').any { it.equals(expected, ignoreCase = true) }) return true
         // Fallback: FEEDBACK_ALL_MASK is 0b1111 and excludes FEEDBACK_GENERIC, which is the
         // feedback type this service declares, so filter with the matching bit instead.
-        val manager = getSystemService(ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
         return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_GENERIC)
-            .any { it.resolveInfo.serviceInfo.packageName == packageName }
+            .any { it.resolveInfo.serviceInfo.packageName == context.packageName }
     }
 
     private companion object {
