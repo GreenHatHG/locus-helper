@@ -59,9 +59,10 @@ data class ReviewState(
         },
     )
 
-    /** Moves a waypoint from the unassigned pool into a group; no-op if not unassigned. */
+    /** Moves a waypoint from the unassigned pool into a group; no-op unless the
+     *  waypoint is unassigned AND the target group exists. */
     fun assign(groupId: String, waypoint: GeoObject.Waypoint): ReviewState {
-        if (waypoint !in unassigned) return this
+        if (waypoint !in unassigned || groups.none { it.id == groupId }) return this
         return copy(
             groups = groups.map {
                 if (it.id == groupId && waypoint !in it.points) {
@@ -74,13 +75,18 @@ data class ReviewState(
         )
     }
 
-    /** Moves a waypoint from a group back to the unassigned pool. */
-    fun unassign(groupId: String, waypoint: GeoObject.Waypoint): ReviewState = copy(
-        groups = groups.map {
-            if (it.id == groupId) it.copy(points = it.points - waypoint) else it
-        },
-        unassigned = if (waypoint !in unassigned) unassigned + waypoint else unassigned,
-    )
+    /** Moves a waypoint from a group back to the unassigned pool; no-op when the
+     *  waypoint is not a member of the group (prevents phantom duplicates). */
+    fun unassign(groupId: String, waypoint: GeoObject.Waypoint): ReviewState {
+        val group = groups.firstOrNull { it.id == groupId } ?: return this
+        if (waypoint !in group.points) return this
+        return copy(
+            groups = groups.map {
+                if (it.id == groupId) it.copy(points = it.points - waypoint) else it
+            },
+            unassigned = if (waypoint !in unassigned) unassigned + waypoint else unassigned,
+        )
+    }
 
     /** Projects the edited state back into the classifier model for export. */
     fun toClassification(): Classifier.Classification = Classifier.Classification(

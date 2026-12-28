@@ -36,7 +36,7 @@ class GroupExporter @Inject constructor() {
             val out = File(outputDir, uniqueFileName(name, usedNames))
             GpxExporter().export(GeoFile(sourceName = out.name, objects = objects), out)
             files += out
-            entries += ExportEntry(out, name, unassigned)
+            entries += ExportEntry(out, sanitizeFolderName(name), unassigned)
             val parsed = runCatching {
                 out.reader().use { GpxParser(out.name).parse(it) }
             }.getOrElse { errors += "${out.name}: re-parse failed: ${it.message}"; return null }
@@ -53,6 +53,11 @@ class GroupExporter @Inject constructor() {
         writeGroup(UNASSIGNED_NAME, classification.unassignedPoints, unassigned = true)
         return ExportResult(files = files, entries = entries, errors = errors)
     }
+
+    /** The Locus folder name must be a single clean line: newlines would corrupt the
+     *  newline-joined route_folders mapping handed to the automation service. */
+    private fun sanitizeFolderName(raw: String): String =
+        raw.replace(ILLEGAL, "_").trim().ifBlank { "未命名路线" }
 
     /** Sanitizes the name for use as a file name and resolves collisions with " (n)". */
     private fun uniqueFileName(raw: String, used: MutableSet<String>): String {

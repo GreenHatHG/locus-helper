@@ -131,4 +131,19 @@ class GroupExporterTest {
         assertEquals(listOf(false, false, true), result.entries.map { it.unassigned })
         assertEquals(result.files, result.entries.map { it.file })
     }
+
+    @Test
+    fun `target folder names are sanitized to a single clean line`() {
+        val c = classification(
+            GeoFile(
+                "a.kml",
+                listOf(track("坏名字\n第二行", folder = listOf("北线"))),
+            ),
+        )
+        val result = GroupExporter().export(c, tmp.newFolder("out7"))
+        assertTrue(result.errors.isEmpty())
+        assertEquals(1, result.entries.size)
+        assertTrue(!result.entries[0].targetFolder.contains("\n"))
+        assertTrue(result.entries[0].targetFolder.isNotBlank())
+    }
 }

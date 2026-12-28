@@ -99,4 +99,20 @@ class ReviewStateTest {
         assertEquals(2, result.groups.size)
         assertTrue(result.unassignedPoints.isEmpty())
     }
+
+    @Test
+    fun `assign and unassign are strict no-ops on unknown ids`() {
+        val state = ReviewState.fromClassification(classification)
+        val lonely = state.unassigned.single()
+        val start = state.groups[0].points.single()
+        // Unknown group id must not delete the waypoint from the pool.
+        val kept = state.assign("no-such-group", lonely)
+        assertTrue(lonely in kept.unassigned)
+        // Unassigning a waypoint that is not a member must not duplicate it.
+        val same = state.unassign("a.kml#1", start)
+        assertEquals(1, same.groups[0].points.size)
+        assertTrue(start !in same.unassigned)
+        // The pool is untouched (still holds the original lonely waypoint).
+        assertTrue(lonely in same.unassigned)
+    }
 }
