@@ -2,6 +2,8 @@ package com.example.locushelper.data.classifier
 
 import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
+import com.example.locushelper.data.model.GeoPoint
+import kotlin.math.cos
 
 /**
  * Groups parsed objects into per-route groups for user review (AGENTS.md §3/§5).
@@ -11,8 +13,9 @@ import com.example.locushelper.data.model.GeoObject
  * folder that has a line; (2) object structure — each GPX trk/rte is its own group,
  * since GPX wpts carry no membership; (3) name matching — a waypoint whose name
  * extends (or is extended by) a line name in the same file attaches to that line.
- * Spatial distance is deliberately not used. Everything unmatched becomes an
- * unassigned waypoint for manual assignment in the UI.
+ * There is no "unassigned" pool anymore: a leftover waypoint attaches to the nearest
+ * line of the same file (distance as last-resort tiebreaker only), and a file with no
+ * line object at all becomes its own waypoint-only group.
  *
  * A point is never split out of a line: trkpt/rtept stay inside their Track/Route.
  */
@@ -30,17 +33,30 @@ class Classifier {
 
     data class Classification(
         val groups: List<RouteGroup>,
-        val unassignedPoints: List<GeoObject.Waypoint>,
     )
 
     fun classify(files: List<GeoFile>): Classification {
         val groups = mutableListOf<RouteGroup>()
-        val unassigned = mutableListOf<GeoObject.Waypoint>()
 
         for (file in files) {
             val lines = file.objects.filterIsInstance<GeoObject.Route>()
                 .plus(file.objects.filterIsInstance<GeoObject.Track>())
             val waypoints = file.objects.filterIsInstance<GeoObject.Waypoint>()
+            if (lines.isEmpty()) {
+                if (waypoints.isEmpty()) continue
+                val folder = waypoints.first().folderPath
+                groups += RouteGroup(
+                    id = "${file.sourceName}#${groups.size}",
+                    name = file.documentName?.takeIf { it.isNotBlank() }
+                        ?: folder.firstOrNull()?.takeIf { it.isNotBlank() }
+                        ?: file.sourceName.substringBeforeLast('.'),
+                    lines = emptyList(),
+                    points = waypoints.toList(),
+                    folderPath = folder,
+                    sourceName = file.sourceName,
+                )
+                continue
+            }
             val linesByFolder = lines.groupBy { it.folderPath }
             val attached = mutableSetOf<GeoObject>()
             // Folder membership only exists in KML; GPX wpts are independent markers,
@@ -93,9 +109,55 @@ class Classifier {
                     attached += wp
                 }
             }
-            unassigned += waypoints.filter { it !in attached }
+            // No name/folder signal left: nearest line in this file wins. Points are
+            // merged per group for export, so per-line attribution is not needed here.
+            for (wp in waypoints) {
+                if (wp in attached) continue
+                val idx = nearestLineGroupIndex(groups, file.sourceName, wp)
+                groups[idx] = groups[idx].copy(points = groups[idx].points + wp)
+                attached += wp
+            }
         }
-        return Classification(groups = groups, unassignedPoints = unassigned)
+        return Classification(groups = groups)
+    }
+
+    private fun nearestLineGroupIndex(
+        groups: List<RouteGroup>,
+        sourceName: String,
+        wp: GeoObject.Waypoint,
+    ): Int {
+        var best = -1
+        var bestDist = Double.MAX_VALUE
+        for ((i, group) in groups.withIndex()) {
+            if (group.sourceName != sourceName) continue
+            for (line in group.lines) {
+                val d = minDistanceSq(wp.point, line)
+                if (d < bestDist) {
+                    bestDist = d
+                    best = i
+                }
+            }
+        }
+        return best
+    }
+
+    /** Squared equirectangular distance to the closest vertex; good enough to pick
+     *  the nearest among a file's own lines, never used to split points within a group. */
+    private fun minDistanceSq(p: GeoPoint, line: GeoObject): Double {
+        val pts = when (line) {
+            is GeoObject.Route -> line.points
+            is GeoObject.Track -> line.segments.flatMap { it.points }
+            is GeoObject.Waypoint -> emptyList()
+        }
+        val cosLat = cos(Math.toRadians(p.lat))
+        var best = Double.MAX_VALUE
+        for (q in pts) {
+            val dx = (p.lon - q.lon) * cosLat
+            val dy = p.lat - q.lat
+            val d = dx * dx + dy * dy
+            if (d < best) best = d
+        }
+        return best
     }
 
     /**

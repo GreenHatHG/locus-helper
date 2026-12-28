@@ -104,7 +104,6 @@ class ImportViewModel @Inject constructor(
         val selected = _state.value.review.selectedGroups.map { it.id }.toSet()
         return Classifier.Classification(
             groups = classification.groups.filter { it.id in selected },
-            unassignedPoints = classification.unassignedPoints,
         )
     }
 }

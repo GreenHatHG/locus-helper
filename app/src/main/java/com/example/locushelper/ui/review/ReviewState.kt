@@ -5,8 +5,11 @@ import com.example.locushelper.data.model.GeoObject
 
 /**
  * Pure, immutable UI state for the review screen (AGENTS.md §4). All user adjustments
- * (selection, rename, moving waypoints between groups and the unassigned pool) are
+ * (selection, rename, moving waypoints between groups and the excluded pool) are
  * expressed as functions returning a new state, so the whole layer stays JVM-testable.
+ *
+ * The classifier no longer produces unassigned waypoints; [unassigned] only holds
+ * points the user explicitly removed from a group, and those are excluded from export.
  */
 data class ReviewState(
     val groups: List<GroupUi> = emptyList(),
@@ -41,7 +44,6 @@ data class ReviewState(
                     sourceName = it.sourceName,
                 )
             },
-            unassigned = classification.unassignedPoints,
         )
     }
 
@@ -88,7 +90,8 @@ data class ReviewState(
         )
     }
 
-    /** Projects the edited state back into the classifier model for export. */
+    /** Projects the edited state back into the classifier model for export; points in
+     *  [unassigned] are deliberately dropped (user excluded them). */
     fun toClassification(): Classifier.Classification = Classifier.Classification(
         groups = groups.map {
             Classifier.RouteGroup(
@@ -100,6 +103,5 @@ data class ReviewState(
                 sourceName = it.sourceName,
             )
         },
-        unassignedPoints = unassigned,
     )
 }

@@ -56,7 +56,6 @@ fun ReviewScreen(
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsState()
-    var parentFolder by remember { mutableStateOf("Locus Helper") }
     var launchStatus by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<ReviewState.GroupUi?>(null) }
     var assignTarget by remember { mutableStateOf<GeoObject.Waypoint?>(null) }
@@ -66,9 +65,7 @@ fun ReviewScreen(
             state.exportErrors.isNotEmpty() ->
                 launchStatus = "导出异常：${state.exportErrors.first()}"
             state.exported.isNotEmpty() ->
-                launchStatus = AutomationLauncher.launch(
-                    context, parentFolder, state.exported,
-                )
+                launchStatus = AutomationLauncher.launch(context, state.exported)
         }
     }
 
@@ -86,13 +83,6 @@ fun ReviewScreen(
         bottomBar = {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = parentFolder,
-                        onValueChange = { parentFolder = it },
-                        label = { Text("Locus 父文件夹") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

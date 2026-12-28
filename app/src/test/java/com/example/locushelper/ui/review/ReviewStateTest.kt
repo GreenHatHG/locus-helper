@@ -16,6 +16,8 @@ class ReviewStateTest {
 
     private fun trk(name: String) = GeoObject.Track(name, listOf(TrackSegment(emptyList())))
 
+    // The classifier no longer produces unassigned waypoints; the pool only fills up
+    // when the user removes a point from a group (excluded from export).
     private val classification = Classifier.Classification(
         groups = listOf(
             Classifier.RouteGroup(
@@ -27,15 +29,14 @@ class ReviewStateTest {
                 points = emptyList(), folderPath = listOf("南线"), sourceName = "a.kml",
             ),
         ),
-        unassignedPoints = listOf(wp("孤点", 9.0)),
     )
 
     @Test
-    fun `fromClassification maps groups and unassigned`() {
+    fun `fromClassification maps groups with empty pool`() {
         val state = ReviewState.fromClassification(classification)
         assertEquals(listOf("北线", "南线"), state.groups.map { it.name })
         assertTrue(state.groups.all { it.selected })
-        assertEquals(listOf("孤点"), state.unassigned.map { it.name })
+        assertTrue(state.unassigned.isEmpty())
         assertTrue(state.allSelected)
     }
 
@@ -57,14 +58,17 @@ class ReviewStateTest {
     }
 
     @Test
-    fun `assign moves waypoint from unassigned into group`() {
+    fun `unassign moves waypoint to pool and assign brings it back`() {
         val state = ReviewState.fromClassification(classification)
-        val lonely = state.unassigned.single()
-        val next = state.assign("a.kml#1", lonely)
-        assertTrue(lonely in next.groups[1].points)
-        assertTrue(next.unassigned.isEmpty())
-        // Other groups untouched: 北线 keeps its original 起点 point.
-        assertEquals(1, next.groups[0].points.size)
+        val start = state.groups[0].points.single()
+        val removed = state.unassign("a.kml#0", start)
+        assertTrue(removed.groups[0].points.isEmpty())
+        assertTrue(start in removed.unassigned)
+        val back = removed.assign("a.kml#0", start)
+        assertTrue(start in back.groups[0].points)
+        assertTrue(back.unassigned.isEmpty())
+        // Other groups untouched.
+        assertEquals(0, back.groups[1].points.size)
     }
 
     @Test
@@ -76,43 +80,31 @@ class ReviewStateTest {
     }
 
     @Test
-    fun `unassign moves waypoint back and assign round trips`() {
-        val state = ReviewState.fromClassification(classification)
-        val start = state.groups[0].points.single()
-        val removed = state.unassign("a.kml#0", start)
-        assertTrue(removed.groups[0].points.isEmpty())
-        assertTrue(start in removed.unassigned)
-        val back = removed.assign("a.kml#0", start)
-        assertTrue(start in back.groups[0].points)
-        assertTrue(start !in back.unassigned)
-    }
-
-    @Test
-    fun `toClassification preserves edits`() {
+    fun `toClassification drops excluded points and preserves edits`() {
         val edited = ReviewState.fromClassification(classification)
             .rename("a.kml#0", "改名组")
             .toggle("a.kml#1")
-        val result = edited.assign("a.kml#0", edited.unassigned.single()).toClassification()
+        val result = edited.toClassification()
         assertEquals("改名组", result.groups[0].name)
         assertEquals(listOf("北线轨迹"), result.groups[0].lines.map { it.name })
-        assertEquals(2, result.groups[0].points.size)
+        assertEquals(1, result.groups[0].points.size)
         assertEquals(2, result.groups.size)
-        assertTrue(result.unassignedPoints.isEmpty())
+
+        val excluded = edited.unassign("a.kml#0", edited.groups[0].points.single())
+        val withoutPoint = excluded.toClassification()
+        assertEquals(0, withoutPoint.groups[0].points.size)
     }
 
     @Test
     fun `assign and unassign are strict no-ops on unknown ids`() {
         val state = ReviewState.fromClassification(classification)
-        val lonely = state.unassigned.single()
         val start = state.groups[0].points.single()
-        // Unknown group id must not delete the waypoint from the pool.
-        val kept = state.assign("no-such-group", lonely)
-        assertTrue(lonely in kept.unassigned)
+        // Unknown group id must not delete the waypoint from its group.
+        val kept = state.unassign("no-such-group", start)
+        assertEquals(1, kept.groups[0].points.size)
         // Unassigning a waypoint that is not a member must not duplicate it.
         val same = state.unassign("a.kml#1", start)
         assertEquals(1, same.groups[0].points.size)
         assertTrue(start !in same.unassigned)
-        // The pool is untouched (still holds the original lonely waypoint).
-        assertTrue(lonely in same.unassigned)
     }
 }

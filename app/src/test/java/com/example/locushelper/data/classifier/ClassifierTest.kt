@@ -11,11 +11,19 @@ import org.junit.Test
 class ClassifierTest {
 
     // `source` is accepted (and ignored) so call sites can mirror the GeoFile they sit in.
-    private fun wpt(name: String, folder: List<String> = emptyList(), source: String = "a.kml") =
-        GeoObject.Waypoint(GeoPoint(1.0, 2.0, name = name), folderPath = folder)
+    private fun wpt(
+        name: String,
+        folder: List<String> = emptyList(),
+        source: String = "a.kml",
+        lat: Double = 1.0,
+    ) = GeoObject.Waypoint(GeoPoint(lat, 2.0, name = name), folderPath = folder)
 
-    private fun track(name: String, folder: List<String> = emptyList(), source: String = "a.kml") =
-        GeoObject.Track(name, listOf(TrackSegment(listOf(GeoPoint(1.0, 2.0)))), folderPath = folder)
+    private fun track(
+        name: String,
+        folder: List<String> = emptyList(),
+        source: String = "a.kml",
+        lat: Double = 1.0,
+    ) = GeoObject.Track(name, listOf(TrackSegment(listOf(GeoPoint(lat, 2.0)))), folderPath = folder)
 
     private fun file(
         vararg objects: GeoObject,
@@ -24,18 +32,21 @@ class ClassifierTest {
     ) = GeoFile(source, objects.toList(), documentName = documentName)
 
     @Test
-    fun `gpx track gets own group, waypoints unassigned`() {
+    fun `gpx track gets own group and waypoint-only file becomes its own group`() {
         val c = Classifier().classify(
             listOf(
                 file(track("轨迹A"), source = "a.gpx"),
-                file(wpt("起点"), source = "a.gpx"),
+                file(wpt("起点"), source = "b.gpx"),
             ),
         )
 
-        assertEquals(1, c.groups.size)
-        assertEquals("轨迹A", c.groups[0].name)
-        assertEquals(0, c.groups[0].points.size)
-        assertEquals(listOf("起点"), c.unassignedPoints.map { it.name })
+        assertEquals(2, c.groups.size)
+        val trackGroup = c.groups.first { it.lines.isNotEmpty() }
+        assertEquals("轨迹A", trackGroup.name)
+        assertEquals(0, trackGroup.points.size)
+        val wptGroup = c.groups.first { it.lines.isEmpty() }
+        assertEquals("b", wptGroup.name)
+        assertEquals(listOf("起点"), wptGroup.points.map { it.name })
     }
 
     @Test
@@ -89,7 +100,6 @@ class ClassifierTest {
         assertEquals(listOf("起点", "营地"), g1.points.map { it.name })
         val g2 = c.groups.first { it.name == "轨迹02" }
         assertEquals(0, g2.points.size)
-        assertTrue(c.unassignedPoints.isEmpty())
     }
 
     @Test
@@ -105,47 +115,76 @@ class ClassifierTest {
 
         assertEquals(1, c.groups.size)
         assertEquals(listOf("补水点"), c.groups[0].points.map { it.name })
-        assertTrue(c.unassignedPoints.isEmpty())
     }
 
     @Test
-    fun `name matching attaches waypoint when no folder info`() {
+    fun `name matching attaches waypoint and leftovers go to nearest line`() {
         val c = Classifier().classify(
             listOf(
                 file(
-                    track("轨迹A"),
-                    wpt("轨迹A-起点"),
-                    wpt("无关点"),
+                    track("轨迹A", lat = 1.0),
+                    wpt("轨迹A-起点", lat = 1.5),
+                    wpt("无关点", lat = 1.1),
                     source = "a.gpx",
                 ),
             ),
         )
 
         assertEquals(1, c.groups.size)
-        assertEquals(listOf("轨迹A-起点"), c.groups[0].points.map { it.name })
-        assertEquals(listOf("无关点"), c.unassignedPoints.map { it.name })
+        assertEquals(listOf("轨迹A-起点", "无关点"), c.groups[0].points.map { it.name })
+    }
+
+    @Test
+    fun `leftover waypoint attaches to the group owning the nearest line`() {
+        val c = Classifier().classify(
+            listOf(
+                file(
+                    track("远", folder = listOf("A"), lat = 1.0),
+                    track("近", folder = listOf("B"), lat = 6.0),
+                    wpt("散点", lat = 5.5),
+                    source = "a.gpx",
+                ),
+            ),
+        )
+
+        assertEquals(2, c.groups.size)
+        val near = c.groups.first { it.name == "近" }
+        val far = c.groups.first { it.name == "远" }
+        assertEquals(listOf("散点"), near.points.map { it.name })
+        assertEquals(0, far.points.size)
     }
 
     @Test
     fun `associations do not cross files`() {
         val c = Classifier().classify(
             listOf(
-                file(track("轨迹A", source = "a.gpx"), source = "a.gpx"),
+                file(track("轨迹A", source = "a.gpx", lat = 1.0), source = "a.gpx"),
                 file(wpt("轨迹A-起点", source = "b.gpx"), source = "b.gpx"),
             ),
         )
 
-        assertEquals(1, c.groups.size)
-        assertEquals(0, c.groups[0].points.size)
-        assertEquals(1, c.unassignedPoints.size)
+        assertEquals(2, c.groups.size)
+        assertEquals(0, c.groups.first { it.sourceName == "a.gpx" }.points.size)
+        assertEquals(listOf("轨迹A-起点"), c.groups.first { it.sourceName == "b.gpx" }.points.map { it.name })
     }
 
     @Test
-    fun `waypoints without any line anywhere stay unassigned`() {
+    fun `waypoint-only file becomes a waypoint-only group`() {
         val c = Classifier().classify(listOf(file(wpt("孤立点"), wpt("孤立点2"))))
 
-        assertTrue(c.groups.isEmpty())
-        assertEquals(2, c.unassignedPoints.size)
+        assertEquals(1, c.groups.size)
+        assertEquals("a", c.groups[0].name)
+        assertEquals(listOf("孤立点", "孤立点2"), c.groups[0].points.map { it.name })
+    }
+
+    @Test
+    fun `waypoint-only file with document name takes it as group name`() {
+        val c = Classifier().classify(
+            listOf(file(wpt("p"), documentName = "成都一日游", source = "x.kmz")),
+        )
+
+        assertEquals(1, c.groups.size)
+        assertEquals("成都一日游", c.groups[0].name)
     }
 
     @Test

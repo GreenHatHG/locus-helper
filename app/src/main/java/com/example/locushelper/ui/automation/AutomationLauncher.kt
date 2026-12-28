@@ -14,11 +14,7 @@ import locus.api.android.utils.LocusUtils
 /** Hands the confirmed, exported groups over to the accessibility import flow. */
 object AutomationLauncher {
 
-    fun launch(
-        context: Context,
-        parentFolderName: String,
-        entries: List<GroupExporter.ExportEntry>,
-    ): String {
+    fun launch(context: Context, entries: List<GroupExporter.ExportEntry>): String {
         val locus = LocusUtils.getActiveVersion(context)
             ?: return "Locus Map was not found"
         if (entries.isEmpty()) return "没有可导入的分组"
@@ -28,13 +24,16 @@ object AutomationLauncher {
         }
         context.getSharedPreferences(LocusAutomationService.PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putString(LocusAutomationService.EXTRA_PARENT_FOLDER, parentFolderName.trim())
-            // Per-file target folder; the service consumes this in file order.
+            // Per-file target folder path ("路线名/子文件夹"); the service consumes
+            // this in file order. '/' cannot appear inside a sanitized folder name.
             .putString(
                 LocusAutomationService.EXTRA_ROUTE_FOLDERS,
-                entries.joinToString("\n") { it.targetFolder.trim() },
+                entries.joinToString("\n") { it.targetFolderPath.joinToString("/") },
             )
-            .putString(LocusAutomationService.EXTRA_ROUTE_FOLDER, entries.first().targetFolder.trim())
+            .putString(
+                LocusAutomationService.EXTRA_ROUTE_FOLDER,
+                entries.first().targetFolderPath.joinToString("/"),
+            )
             .putString(
                 LocusAutomationService.EXTRA_GPX_PATHS,
                 entries.joinToString("\n") { it.file.absolutePath },

@@ -32,16 +32,17 @@ class GroupExporterTest {
         Classifier().classify(files.toList())
 
     @Test
-    fun `writes one gpx per group with points and segments preserved`() {
+    fun `multi-line group writes numbered track files and one merged point file`() {
         val c = classification(
             GeoFile(
                 "a.kml",
                 listOf(
-                    track("轨迹01", segments = 2, folder = listOf("北线", "轨迹01")),
-                    wpt("起点", folder = listOf("北线", "轨迹01")),
-                    wpt("营地", folder = listOf("北线", "轨迹01")),
-                    track("轨迹02", folder = listOf("北线", "轨迹02")),
+                    track("轨迹片段1"),
+                    track("轨迹片段2"),
+                    wpt("起点"),
+                    wpt("营地"),
                 ),
+                documentName = "2025-12-18 0731南宁红房子",
             ),
         )
         val outDir = tmp.newFolder("out")
@@ -49,42 +50,69 @@ class GroupExporterTest {
         val result = GroupExporter().export(c, outDir)
 
         assertTrue(result.errors.isEmpty())
-        assertEquals(2, result.files.size)
-        val gpx1 = File(outDir, "轨迹01.gpx")
-        assertTrue(gpx1.isFile)
-        val parsed = gpx1.reader().use { GpxParser("t").parse(it) }
-        assertEquals(3, parsed.objects.size) // 1 track + 2 waypoints
-        val trk = parsed.objects[0] as GeoObject.Track
-        assertEquals(2, trk.segments.size)
-        assertEquals(9.0, (parsed.objects[1] as GeoObject.Waypoint).point.ele!!, 1e-9)
+        assertEquals(3, result.files.size)
+        val byPath = result.entries.associate { it.file.name to it.targetFolderPath }
+        assertEquals(listOf("2025-12-18 0731南宁红房子", "轨迹文件"), byPath["2025-12-18 0731南宁红房子-1.gpx"])
+        assertEquals(listOf("2025-12-18 0731南宁红房子", "轨迹文件"), byPath["2025-12-18 0731南宁红房子-2.gpx"])
+        assertEquals(
+            listOf("2025-12-18 0731南宁红房子", "2025-12-18 0731南宁红房子"),
+            byPath["2025-12-18 0731南宁红房子.gpx"],
+        )
+        val pointFile = File(outDir, "2025-12-18 0731南宁红房子.gpx")
+        val parsed = pointFile.reader().use { GpxParser("t").parse(it) }
+        assertEquals(listOf("起点", "营地"), parsed.objects.map { it.name })
+        val track1 = File(outDir, "2025-12-18 0731南宁红房子-1.gpx")
+            .reader().use { GpxParser("t").parse(it) }
+        assertEquals(listOf("轨迹片段1"), track1.objects.map { it.name })
     }
 
     @Test
-    fun `duplicate group names get numbered files`() {
+    fun `single-line group keeps the line name and preserves segments`() {
         val c = classification(
-            GeoFile("a.kml", listOf(track("同名", folder = listOf("北线")))),
-            GeoFile("b.kml", listOf(track("同名", folder = listOf("南线")))),
+            GeoFile("a.kml", listOf(track("轨迹01", segments = 2), wpt("起点"))),
         )
         val outDir = tmp.newFolder("out2")
 
         val result = GroupExporter().export(c, outDir)
 
         assertTrue(result.errors.isEmpty())
-        assertEquals(listOf("同名 (2).gpx", "同名.gpx"), result.files.map { it.name }.sorted())
+        val byPath = result.entries.associate { it.file.name to it.targetFolderPath }
+        assertEquals(listOf("轨迹01", "轨迹文件"), byPath["轨迹01.gpx"])
+        assertEquals(listOf("轨迹01", "轨迹01"), byPath["轨迹01 (2).gpx"])
+        val trk = File(outDir, "轨迹01.gpx").reader().use { GpxParser("t").parse(it) }
+        assertEquals(2, (trk.objects[0] as GeoObject.Track).segments.size)
     }
 
     @Test
-    fun `unassigned waypoints go to their own file`() {
-        val c = classification(GeoFile("a.gpx", listOf(wpt("孤立点"))))
+    fun `group without points has no point file, without lines no tracks folder`() {
+        val c = classification(
+            GeoFile(
+                "a.kml",
+                listOf(
+                    track("轨迹01", folder = listOf("A")),
+                    track("轨迹02", folder = listOf("B")),
+                    wpt("起点", folder = listOf("B")),
+                ),
+            ),
+            GeoFile("b.gpx", listOf(wpt("孤立点"))),
+        )
         val outDir = tmp.newFolder("out3")
 
         val result = GroupExporter().export(c, outDir)
 
         assertTrue(result.errors.isEmpty())
-        assertEquals(1, result.files.size)
-        assertEquals("未分配地点.gpx", result.files[0].name)
-        val parsed = result.files[0].reader().use { GpxParser("t").parse(it) }
-        assertEquals(listOf("孤立点"), parsed.objects.map { it.name })
+        assertEquals(4, result.files.size)
+        // 轨迹01 group has no points: exactly one file, in <路线名>/轨迹文件.
+        val tracksEntries = result.entries.filter { it.targetFolderPath.lastOrNull() == "轨迹文件" }
+        assertEquals(2, tracksEntries.size)
+        assertTrue(tracksEntries.all { it.targetFolderPath[0] == it.file.name.removeSuffix(".gpx") })
+        // Point file sits in <路线名>/<路线名>.
+        val pointEntry = result.entries.first { it.targetFolderPath == listOf("轨迹02", "轨迹02") }
+        assertEquals("轨迹02 (2).gpx", pointEntry.file.name)
+        // Waypoint-only group: single level, no 轨迹文件 folder.
+        val pointsOnly = result.entries.first { it.targetFolderPath.size == 1 }
+        assertEquals(listOf("b"), pointsOnly.targetFolderPath)
+        assertEquals("b.gpx", pointsOnly.file.name)
     }
 
     @Test
@@ -93,57 +121,26 @@ class GroupExporterTest {
 
         val result = GroupExporter().export(c, tmp.newFolder("out4"))
 
-        assertEquals(1, result.files.size)
-        assertEquals("a_b_c__.gpx", result.files[0].name)
         assertTrue(result.errors.isEmpty())
+        assertEquals("a_b_c__.gpx", result.files[0].name)
     }
 
     @Test
     fun `round trip object loss is reported as an error`() {
-        // A group whose line has no name and no points still exports; verify the
-        // validator by exporting normally and checking counts line up (positive path),
-        // plus an empty group list producing no files.
         val c = classification(GeoFile("a.kml", listOf(track("完整"), wpt("p"))))
         val result = GroupExporter().export(c, tmp.newFolder("out5"))
         assertTrue(result.errors.isEmpty())
-        assertEquals(1, result.files.size)
-    }
-
-    @Test
-    fun `entries map each file to its target route folder`() {
-        val c = classification(
-            GeoFile(
-                "a.kml",
-                listOf(
-                    track("轨迹01", folder = listOf("北线", "轨迹01")),
-                    wpt("起点", folder = listOf("北线", "轨迹01")),
-                    track("轨迹02", folder = listOf("北线", "轨迹02")),
-                    wpt("孤点", folder = listOf("其他")),
-                ),
-            ),
-        )
-
-        val result = GroupExporter().export(c, tmp.newFolder("out6"))
-
-        assertTrue(result.errors.isEmpty())
-        assertEquals(3, result.entries.size)
-        assertEquals(listOf("轨迹01", "轨迹02", "未分配地点"), result.entries.map { it.targetFolder })
-        assertEquals(listOf(false, false, true), result.entries.map { it.unassigned })
-        assertEquals(result.files, result.entries.map { it.file })
+        assertEquals(2, result.files.size)
     }
 
     @Test
     fun `target folder names are sanitized to a single clean line`() {
-        val c = classification(
-            GeoFile(
-                "a.kml",
-                listOf(track("坏名字\n第二行", folder = listOf("北线"))),
-            ),
-        )
-        val result = GroupExporter().export(c, tmp.newFolder("out7"))
+        val c = classification(GeoFile("a.kml", listOf(track("坏名字\n第二行"))))
+
+        val result = GroupExporter().export(c, tmp.newFolder("out6"))
+
         assertTrue(result.errors.isEmpty())
-        assertEquals(1, result.entries.size)
-        assertTrue(!result.entries[0].targetFolder.contains("\n"))
-        assertTrue(result.entries[0].targetFolder.isNotBlank())
+        assertTrue(result.entries.all { e -> e.targetFolderPath.none { it.contains("\n") } })
+        assertTrue(result.entries.all { e -> e.targetFolderPath.none { it.isBlank() } })
     }
 }

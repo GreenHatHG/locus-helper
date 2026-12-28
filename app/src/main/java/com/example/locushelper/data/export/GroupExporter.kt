@@ -8,15 +8,26 @@ import java.io.File
 import javax.inject.Inject
 
 /**
- * Writes one independent GPX per route group (AGENTS.md §6) plus one GPX holding the
- * unassigned waypoints. Every output file is re-parsed as a self-check (§8): a file
- * whose object count does not survive the round trip is reported as an error instead
- * of being passed on silently.
+ * Writes each confirmed group as the two-level Locus folder plan:
+ *
+ * ```
+ * <路线名>/
+ * ├── 轨迹文件/                ← one GPX per line object
+ * │   ├── <路线名>-1.gpx       ← several lines: <路线名>-1, <路线名>-2 …
+ * │   └── <轨迹名>.gpx         ← exactly one line: its own name from the source file
+ * └── <路线名>/
+ *     └── <路线名>.gpx         ← every waypoint of the group in one file
+ * ```
+ *
+ * A group without line objects (pure waypoint file) exports just the waypoint file at
+ * the top level; a group without waypoints has no second level. Every output file is
+ * re-parsed as a self-check (§8): a file whose object count does not survive the round
+ * trip is reported as an error instead of being passed on silently.
  */
 class GroupExporter @Inject constructor() {
 
-    /** One exported file plus the Locus route folder it should be imported into. */
-    data class ExportEntry(val file: File, val targetFolder: String, val unassigned: Boolean)
+    /** One exported file plus the Locus folder path (root → leaf) it should land in. */
+    data class ExportEntry(val file: File, val targetFolderPath: List<String>)
 
     data class ExportResult(
         val files: List<File>,
@@ -31,26 +42,36 @@ class GroupExporter @Inject constructor() {
         val errors = mutableListOf<String>()
         val usedNames = mutableSetOf<String>()
 
-        fun writeGroup(name: String, objects: List<GeoObject>, unassigned: Boolean): File? {
-            if (objects.isEmpty()) return null
-            val out = File(outputDir, uniqueFileName(name, usedNames))
+        fun write(targetPath: List<String>, baseName: String, objects: List<GeoObject>) {
+            val out = File(outputDir, uniqueFileName(baseName, usedNames))
             GpxExporter().export(GeoFile(sourceName = out.name, objects = objects), out)
             files += out
-            entries += ExportEntry(out, sanitizeFolderName(name), unassigned)
+            entries += ExportEntry(out, targetPath)
             val parsed = runCatching {
                 out.reader().use { GpxParser(out.name).parse(it) }
-            }.getOrElse { errors += "${out.name}: re-parse failed: ${it.message}"; return null }
+            }.getOrElse { errors += "${out.name}: re-parse failed: ${it.message}"; return }
             if (parsed.objects.size != objects.size) {
                 errors += "${out.name}: round trip lost objects " +
                     "(${objects.size} -> ${parsed.objects.size})"
             }
-            return out
         }
 
         for (group in classification.groups) {
-            writeGroup(group.name, group.lines + group.points, unassigned = false)
+            val routeName = sanitizeFolderName(group.name)
+            group.lines.forEachIndexed { i, line ->
+                val base = if (group.lines.size == 1) {
+                    sanitizeFolderName(line.name.orEmpty()).ifBlank { routeName }
+                } else {
+                    "$routeName-${i + 1}"
+                }
+                write(listOf(routeName, TRACKS_DIR), base, listOf(line))
+            }
+            if (group.points.isNotEmpty()) {
+                val targetPath =
+                    if (group.lines.isEmpty()) listOf(routeName) else listOf(routeName, routeName)
+                write(targetPath, routeName, group.points)
+            }
         }
-        writeGroup(UNASSIGNED_NAME, classification.unassignedPoints, unassigned = true)
         return ExportResult(files = files, entries = entries, errors = errors)
     }
 
@@ -75,6 +96,6 @@ class GroupExporter @Inject constructor() {
 
     private companion object {
         val ILLEGAL = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
-        const val UNASSIGNED_NAME = "未分配地点"
+        const val TRACKS_DIR = "轨迹文件"
     }
 }
