@@ -15,43 +15,48 @@ class GpxExporter {
         val serializer = XmlPullParserFactory.newInstance().newSerializer()
         serializer.setOutput(output.writer().buffered())
         serializer.startDocument("UTF-8", null)
-        serializer.startTag(NS, "gpx")
-        serializer.attribute(NS, "version", "1.1")
-        serializer.attribute(NS, "creator", "Locus Helper")
+        // Locus's own GPX reader rejects prefixed elements (n0:wpt) as "no importable
+        // content" (verified on 4.37.1.1). XmlSerializer's namespace handling always
+        // emits a prefix, so write namespace-less tags and emit xmlns literally,
+        // producing the default-namespace form <gpx xmlns="...">.
+        serializer.startTag(null, "gpx")
+        serializer.attribute(null, "xmlns", NS)
+        serializer.attribute(null, "version", "1.1")
+        serializer.attribute(null, "creator", "Locus Helper")
         for (obj in geoFile.objects) {
             when (obj) {
                 is GeoObject.Waypoint -> writePoint(serializer, "wpt", obj.point)
                 is GeoObject.Route -> {
-                    serializer.startTag(NS, "rte")
+                    serializer.startTag(null, "rte")
                     writeNameDesc(serializer, obj.name, obj.desc)
                     for (pt in obj.points) writePoint(serializer, "rtept", pt)
-                    serializer.endTag(NS, "rte")
+                    serializer.endTag(null, "rte")
                 }
                 is GeoObject.Track -> {
-                    serializer.startTag(NS, "trk")
+                    serializer.startTag(null, "trk")
                     writeNameDesc(serializer, obj.name, null)
                     for (segment in obj.segments) {
-                        serializer.startTag(NS, "trkseg")
+                        serializer.startTag(null, "trkseg")
                         for (pt in segment.points) writePoint(serializer, "trkpt", pt)
-                        serializer.endTag(NS, "trkseg")
+                        serializer.endTag(null, "trkseg")
                     }
-                    serializer.endTag(NS, "trk")
+                    serializer.endTag(null, "trk")
                 }
             }
         }
-        serializer.endTag(NS, "gpx")
+        serializer.endTag(null, "gpx")
         serializer.endDocument()
         serializer.flush()
     }
 
     private fun writePoint(serializer: XmlSerializer, tag: String, point: GeoPoint) {
-        serializer.startTag(NS, tag)
-        serializer.attribute(NS, "lat", point.lat.toString())
-        serializer.attribute(NS, "lon", point.lon.toString())
+        serializer.startTag(null, tag)
+        serializer.attribute(null, "lat", point.lat.toString())
+        serializer.attribute(null, "lon", point.lon.toString())
         point.ele?.let { writeText(serializer, "ele", formatNumber(it)) }
         point.time?.let { writeText(serializer, "time", DateTimeFormatter.ISO_INSTANT.format(it)) }
         writeNameDesc(serializer, point.name, point.desc)
-        serializer.endTag(NS, tag)
+        serializer.endTag(null, tag)
     }
 
     private fun writeNameDesc(serializer: XmlSerializer, name: String?, desc: String?) {
@@ -60,9 +65,9 @@ class GpxExporter {
     }
 
     private fun writeText(serializer: XmlSerializer, tag: String, value: String) {
-        serializer.startTag(NS, tag)
+        serializer.startTag(null, tag)
         serializer.text(value)
-        serializer.endTag(NS, tag)
+        serializer.endTag(null, tag)
     }
 
     private fun formatNumber(value: Double): String =

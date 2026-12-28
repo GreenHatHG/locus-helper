@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -452,7 +453,20 @@ class LocusAutomationService : AccessibilityService() {
     // screen stays stable, the next prepared GPX is handed to Locus the same way.
     private fun stepWaitImport(ui: UiSnapshot) {
         if (ui.isImportDialog || ui.isPicker) {
-            waitingImportSince = 0L
+            if (ui.isImportDialog && autoConfirmEnabled()) {
+                // Test hook for automated regression: production keeps the native
+                // manual confirmation (AGENTS.md). 1.5s stability so the tap lands
+                // on the settled dialog, same spirit as the manual flow.
+                if (waitingImportSince == 0L) waitingImportSince = SystemClock.elapsedRealtime()
+                if (SystemClock.elapsedRealtime() - waitingImportSince >= 1500 &&
+                    clickBottom(ui, IMPORT_LABELS)
+                ) {
+                    Log.i(TAG, "toast: (test hook) auto-confirmed import ${gpxIndex + 1}/${gpxPaths.size}")
+                    waitingImportSince = 0L
+                }
+            } else {
+                waitingImportSince = 0L
+            }
             return
         }
         val now = SystemClock.elapsedRealtime()
@@ -1014,6 +1028,10 @@ class LocusAutomationService : AccessibilityService() {
         configured = false
     }
 
+    private fun autoConfirmEnabled(): Boolean = runCatching {
+        Settings.Global.getInt(contentResolver, SETTING_AUTO_CONFIRM) == 1
+    }.getOrDefault(false)
+
     companion object {
         const val EXTRA_PARENT_FOLDER = "parent_folder"
         const val EXTRA_ROUTE_FOLDER = "route_folder"
@@ -1021,6 +1039,10 @@ class LocusAutomationService : AccessibilityService() {
         const val EXTRA_GPX_PATHS = "gpx_paths"
         const val PREFS_NAME = "locus_automation"
         const val KEY_PENDING = "pending"
+
+        /** Regression-only switch: Settings.Global 1 = tap the final import button automatically. */
+        const val SETTING_AUTO_CONFIRM = "locus_helper_auto_confirm"
+
         private const val TAG = "LocusAutomation"
         private const val TIMEOUT_MS = 120_000L
         private const val CLICK_COOLDOWN_MS = 750L
