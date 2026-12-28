@@ -42,6 +42,7 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
     implementation("com.github.asamm.locus-api:locus-api-android:0.11.1")
     implementation("com.google.dagger:hilt-android:2.61")
     ksp("com.google.dagger:hilt-android-compiler:2.61")

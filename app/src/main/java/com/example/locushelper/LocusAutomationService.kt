@@ -1079,6 +1079,7 @@ class LocusAutomationService : AccessibilityService() {
     companion object {
         const val EXTRA_PARENT_FOLDER = "parent_folder"
         const val EXTRA_ROUTE_FOLDER = "route_folder"
+        const val EXTRA_ROUTE_FOLDERS = "route_folders"
         const val EXTRA_GPX_PATH = "gpx_path"
         const val EXTRA_GPX_PATHS = "gpx_paths"
         const val PREFS_NAME = "locus_automation"
