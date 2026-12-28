@@ -21,6 +21,8 @@ class LocusAutomationService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var parentFolder = "Locus Helper"
     private var routeFolder = "LocusHelperTest"
+    /** One target folder per file; falls back to repeating the last entry. */
+    private var routeFolders = listOf<String>()
     private var gpxPaths = listOf<String>()
     private var gpxIndex = 0
     private var gpxPath = ""
@@ -321,6 +323,9 @@ class LocusAutomationService : AccessibilityService() {
         parentFolder = prefs.getString(EXTRA_PARENT_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "Locus Helper"
         routeFolder = prefs.getString(EXTRA_ROUTE_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "LocusHelperTest"
         gpxPaths = prefs.getString(EXTRA_GPX_PATHS, null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+        routeFolders = prefs.getString(EXTRA_ROUTE_FOLDERS, null)?.split('\n')
+            ?.filter { it.isNotBlank() }.orEmpty()
+        routeFolder = routeFolders.firstOrNull() ?: routeFolder
         gpxIndex = 0
         gpxPath = gpxPaths.firstOrNull().orEmpty()
         waitingImportSince = 0L
@@ -528,8 +533,18 @@ class LocusAutomationService : AccessibilityService() {
         pickRecovers = 0
         announce("Importing file ${gpxIndex + 1}/${gpxPaths.size}")
         waitingImportSince = 0L
-        beginImport()
-        state = State.PICK_TARGET
+        val previousFolder = routeFolder
+        routeFolder = routeFolders.getOrElse(gpxIndex) { routeFolders.lastOrNull() ?: routeFolder }
+        // A different target folder means we may be sitting inside the previous
+        // group's folder; LIB_PREP rolls up to the parent, creates/selects the new
+        // folder, then sends the import intent itself. Same folder: send the import
+        // intent now and let the picker work from the current crumbs.
+        if (routeFolder != previousFolder) {
+            state = State.LIB_PREP
+        } else {
+            beginImport()
+            state = State.PICK_TARGET
+        }
     }
 
     private fun stepVerifyTarget(ui: UiSnapshot) {

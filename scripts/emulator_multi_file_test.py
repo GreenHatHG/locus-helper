@@ -60,9 +60,22 @@ def tap(serial, bounds):
 
 
 def tap_text(serial, text, attr="text"):
-    for n in dump(serial).iter("node"):
+    d = dump(serial)
+    parents = {c: p for p in d.iter("node") for c in p.iter("node")}
+    for n in d.iter("node"):
         if text in (n.get(attr) or "") and n.get("bounds"):
-            print(f"tapped {text!r} ({attr}) at {tap(serial, n.get('bounds'))}")
+            # Compose text leaves can report [0,0][0,0]; climb to the nearest
+            # ancestor with a real area (usually the clickable Button/Surface).
+            node = n
+            while True:
+                x, y = center(node.get("bounds"))
+                if x != 0 or y != 0:
+                    break
+                node = parents.get(node)
+                if node is None:
+                    return False
+            print(f"tapped {text!r} ({attr}) at {(x, y)}")
+            sh(serial, "input", "tap", str(x), str(y))
             return True
     return False
 
@@ -185,27 +198,11 @@ def main():
     sh(serial, "am", "force-stop", "com.android.documentsui")
     time.sleep(1)
     sh(serial, "am", "start", "-n", "com.example.locushelper/.MainActivity")
-    edits = wait_for(
-        lambda: (
-            lambda d: [n for n in d.iter("node") if n.get("class") == "android.widget.EditText"]
-        )(dump(serial)) or None,
-        20,
-        2.0,
-    )
-    if edits is None or len(edits) != 2:
-        result["error"] = f"expected 2 EditTexts, got {len(edits or [])}"
+    if not wait_for(lambda: tap_text(serial, "选择 GPX / KML / KMZ"), 20, 2.0):
+        result["error"] = "file picker button not found"
         result["focus"] = next((l.strip() for l in sh(serial, "dumpsys", "window").splitlines()
                                 if "mCurrentFocus=" in l), "")
         result["ui_texts"] = [n.get("text") for n in dump(serial).iter("node") if n.get("text")][:12]
-        print(json.dumps(result, ensure_ascii=False, indent=2)); sys.exit(1)
-    edits.sort(key=lambda n: center(n.get("bounds"))[1])
-    set_edittext(serial, edits[0].get("bounds"), parent)
-    set_edittext(serial, edits[1].get("bounds"), route)
-    sh(serial, "input", "keyevent", "4")  # close IME (fullscreen extract mode swallows taps)
-    time.sleep(0.8)
-
-    if not tap_text(serial, "Select GPX/KML files"):
-        result["error"] = "file picker button not found"
         print(json.dumps(result, ensure_ascii=False, indent=2)); sys.exit(1)
     err = pick_files(serial)
     if err:
@@ -215,10 +212,10 @@ def main():
     def parse_done():
         d = dump(serial)
         texts = [n.get("text") or "" for n in d.iter("node")]
-        if any("FAILED" in t for t in texts):
-            return {"parse_error": [t for t in texts if "FAILED" in t or ".gpx" in t or ".kml" in t or ".kmz" in t]}
-        ready = next((t for t in texts if re.match(rf"3 / 3 file\(s\) ready", t)), None)
-        return ready and {"ready": ready, "details": [t for t in texts if "objects" in t]}
+        if any("FAILED" in t or "解析失败" in t for t in texts):
+            return {"parse_error": [t for t in texts if "FAILED" in t or "解析失败" in t]}
+        ready = next((t for t in texts if re.match(rf"3 / 3 个文件可整理", t)), None)
+        return ready and {"ready": ready, "details": [t for t in texts if "地理对象" in t]}
 
     parsed = wait_for(parse_done, 60)
     if not isinstance(parsed, dict) or "ready" not in parsed:
@@ -226,9 +223,43 @@ def main():
         print(json.dumps(result, ensure_ascii=False, indent=2)); sys.exit(1)
     result["parse"] = parsed
 
+    # Home -> Review: tap 开始整理, then fill the parent folder and read the group
+    # counts (dumps are forbidden once the accessibility flow starts).
+    if not tap_text(serial, "开始整理"):
+        result["error"] = "开始整理 button not found"
+        print(json.dumps(result, ensure_ascii=False, indent=2)); sys.exit(1)
+    time.sleep(2)
+
+    def review_ready():
+        d = dump(serial)
+        edit = next((n for n in d.iter("node") if n.get("class") == "android.widget.EditText"), None)
+        sel = next((n.get("text") for n in d.iter("node")
+                    if re.match(r"已选 \d+ / \d+ 组", n.get("text") or "")), None)
+        return (edit and sel) and (edit, sel)
+
+    review = wait_for(review_ready, 20, 2.0)
+    if not review:
+        result["error"] = "review screen not ready"
+        result["ui_texts"] = [n.get("text") for n in dump(serial).iter("node") if n.get("text")][:20]
+        print(json.dumps(result, ensure_ascii=False, indent=2)); sys.exit(1)
+    edit, sel_text = review
+    set_edittext(serial, edit.get("bounds"), parent)
+    sh(serial, "input", "keyevent", "4")  # close IME (fullscreen extract mode swallows taps)
+    time.sleep(0.8)
+
+    m = re.match(r"已选 (\d+) / (\d+) 组", sel_text)
+    group_count = int(m.group(1))
+    d = dump(serial)
+    unassigned = next((int(m2.group(1)) for n in d.iter("node")
+                       if (m2 := re.match(r"未分配地点 \((\d+)\)", n.get("text") or ""))), 0)
+    expected_files = group_count + (1 if unassigned else 0)
+    result["groups"] = group_count
+    result["unassigned"] = unassigned
+    result["expected_import_files"] = expected_files
+
     sh(serial, "logcat", "-c")
     sh(serial, "settings", "put", "global", "locus_helper_auto_confirm", "1")
-    if not tap_text(serial, "Create folder and import GPX"):
+    if not tap_text(serial, "确认分组并导入 Locus"):
         result["error"] = "import button not found"
         sh(serial, "settings", "put", "global", "locus_helper_auto_confirm", "0")
         print(json.dumps(result, ensure_ascii=False, indent=2)); sys.exit(1)
@@ -241,7 +272,7 @@ def main():
             if "toast:" in line and line not in toasts:
                 toasts.append(line)
                 print("toast:", line.split("toast:")[-1].strip())
-                if f"All {len(FILES)} file(s) handed to Locus." in line:
+                if f"All {expected_files} file(s) handed to Locus." in line:
                     done = True
         if done:
             break

@@ -29,6 +29,8 @@ import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -45,7 +47,7 @@ fun HomeScreen(
     onStartReview: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
 ) {
-    val state = viewModel.state
+    val state by viewModel.state.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val context = LocalContext.current
 
@@ -59,7 +61,7 @@ fun HomeScreen(
         bottomBar = {
             Button(
                 onClick = onStartReview,
-                enabled = state.value.hasParsedFiles && !state.value.preparing,
+                enabled = state.hasParsedFiles && !state.preparing,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
@@ -83,17 +85,17 @@ fun HomeScreen(
                     Text("无障碍设置")
                 }
             }
-            if (state.value.preparing) {
+            if (state.preparing) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     CircularProgressIndicator(modifier = Modifier.height(20.dp))
-                    Text("正在解析第 ${state.value.files.size + 1} 个文件…")
+                    Text("正在解析第 ${state.files.size + 1} 个文件…")
                 }
-            } else if (state.value.files.isNotEmpty()) {
+            } else if (state.files.isNotEmpty()) {
                 Text(
-                    "${state.value.okFileCount} / ${state.value.files.size} 个文件可整理",
+                    "${state.okFileCount} / ${state.files.size} 个文件可整理",
                     style = MaterialTheme.typography.titleMedium,
                 )
             }
@@ -101,7 +103,7 @@ fun HomeScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                items(state.value.files, key = { it.uri }) { file ->
+                items(state.files, key = { it.uri }) { file ->
                     FileCard(file)
                 }
             }
