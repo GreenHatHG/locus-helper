@@ -15,6 +15,37 @@ class KmlParserTest {
         KmlParser("test.kml").parse(StringReader("""<kml xmlns="http://www.opengis.net/kml/2.2">$kml</kml>"""))
 
     @Test
+    fun `description with raw HTML child tags does not fail and keeps child text`() {
+        // 2bulu exports put unescaped <div> blocks inside <description>.
+        val file = parse(
+            """
+            <Placemark><name>轨迹片段1</name>
+              <description>
+                <div>通过两步路生成</div>
+                <div>上传者:小舟0276</div>
+              </description>
+              <LineString><coordinates>121.0,25.0 121.1,25.1</coordinates></LineString>
+            </Placemark>
+            <Placemark><name>点</name>
+              <description><![CDATA[<div>cdata html</div>]]></description>
+              <Point><coordinates>121.5,25.0</coordinates></Point>
+            </Placemark>
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("轨迹片段1", "点"), file.objects.map { it.name })
+
+        val rte = file.objects[0] as GeoObject.Route
+        assertEquals(2, rte.points.size)
+        assertTrue(rte.desc!!.contains("通过两步路生成"))
+        assertTrue(rte.desc!!.contains("上传者:小舟0276"))
+        assertTrue(file.warnings.any { "div" in it })
+
+        val wpt = file.objects[1] as GeoObject.Waypoint
+        assertEquals("<div>cdata html</div>", wpt.point.desc)
+    }
+
+    @Test
     fun `parses point linestring and gx track into IR`() {
         val file = parse(
             """

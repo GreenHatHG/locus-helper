@@ -36,6 +36,12 @@ per-route groups, export one GPX per group, and run a fully automated multi-file
   comma-separated tuples (`lon,lat[,alt]`), whitespace-separated when plural.
 - **Gotcha**: Background processes started from one bash tool call may be killed when
   the call ends; long e2e runs must stay in the foreground of one call.
+- **Attempt**: Strict `XmlPullParser.nextText()` for text elements (`<description>`,
+  `<name>`, `<coordinates>`).
+  - **Failure Reason**: 2bulu KMZ exports put RAW HTML child tags (not CDATA) inside
+    `<description>`: `<description><div>通过两步路生成</div>…</description>`. Strict
+    `nextText()` throws `END_TAG expected (position:START_TAG <div>)` and the whole
+    file fails (real case: `2025-12-18 0731南宁红房子.kmz`, doc.kml line 944).
 
 ## 3. Decision & Verified Solution
 - **Chosen Approach**:
@@ -51,6 +57,30 @@ per-route groups, export one GPX per group, and run a fully automated multi-file
     duplicates numbered `name (n).gpx`; every output re-parsed and object counts checked.
   - `GpxExporter` fix: write namespace-less tags plus a literal `xmlns` attribute →
     default-namespace form `<gpx xmlns="...">`, which Locus accepts.
+  - `KmlParser.nextTextOrNull()` is a tolerant `nextText()` replacement: loop to the
+    element's own `END_TAG` (depth check), collect TEXT/CDATA (child text inside
+    stray tags is KEPT, so 2bulu metadata like `上传者:...` survives), record one
+    warning listing the embedded tags, never throw on child tags.
+  - Verified against the real KMZ: 21 objects (19 Waypoint + 2 Track), 74 warnings,
+    no exception. JUnit test `description with raw HTML child tags does not fail and
+    keeps child text` covers both raw-HTML and CDATA cases.
+- **Minimal Code / Command Reference** (tolerant text reader):
+  ```kotlin
+  private fun XmlPullParser.nextTextOrNull(): String? {
+      val startDepth = depth
+      val sb = StringBuilder()
+      val embedded = LinkedHashSet<String>()
+      while (true) {
+          when (next()) {
+              XmlPullParser.TEXT, XmlPullParser.CDSECT -> sb.append(text)
+              XmlPullParser.START_TAG -> embedded += name
+              XmlPullParser.END_TAG -> if (depth == startDepth) break
+          }
+      }
+      if (embedded.isNotEmpty()) warnings += "ignored embedded <${embedded.joinToString("> <")}> markup"
+      return sb.toString().trim().takeIf { it.isNotEmpty() }
+  }
+  ```
 - **Key Changes**: `data/parser/KmlParser.kt`, `data/parser/KmzParser.kt`,
   `data/classifier/Classifier.kt`, `data/export/GroupExporter.kt`,
   `data/export/GpxExporter.kt`, `data/model/GeoModels.kt` (folderPath),
@@ -76,3 +106,6 @@ per-route groups, export one GPX per group, and run a fully automated multi-file
   conflict dialogs need manual handling and break the flow).
 - ALWAYS distinguish `.gpx` (no folder semantics) from KML sources in the Classifier.
 - Keep `locus_helper_auto_confirm` default OFF in production (manual import confirm).
+- NEVER use strict `nextText()` in KmlParser; ALWAYS use the tolerant
+  `nextTextOrNull()` (2bulu and other producers emit raw HTML inside text elements).
+- ALWAYS add a JUnit test with a real-world malformed sample before changing parsers.

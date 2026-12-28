@@ -273,10 +273,32 @@ class KmlParser(private val sourceName: String) {
         }
     }
 
-    private fun XmlPullParser.nextTextOrNull(): String? = try {
-        nextText()?.trim()?.takeIf { it.isNotEmpty() }
-    } catch (e: java.io.IOException) {
-        throw ParseException("malformed XML: ${e.message}", lineNumber)
+    /**
+ * Tolerant nextText(): some producers (e.g. 2bulu) put raw HTML child tags
+ * (<div>…) inside text elements like <description>, which strict nextText()
+ * rejects with "END_TAG expected". Keep reading to the element's END_TAG,
+ * collect child text, and warn once about the embedded tags instead of
+ * failing the whole file.
+ */
+    private fun XmlPullParser.nextTextOrNull(): String? {
+        val startDepth = depth
+        val sb = StringBuilder()
+        val embedded = LinkedHashSet<String>()
+        try {
+            while (true) {
+                when (val event = next()) {
+                    XmlPullParser.TEXT, XmlPullParser.CDSECT -> sb.append(text)
+                    XmlPullParser.START_TAG -> embedded += name
+                    XmlPullParser.END_TAG -> if (depth == startDepth) break
+                }
+            }
+        } catch (e: java.io.IOException) {
+            throw ParseException("malformed XML: ${e.message}", lineNumber)
+        }
+        if (embedded.isNotEmpty()) {
+            warnings += "ignored embedded <${embedded.joinToString("> <")}> markup in text element"
+        }
+        return sb.toString().trim().takeIf { it.isNotEmpty() }
     }
 
     private companion object {
