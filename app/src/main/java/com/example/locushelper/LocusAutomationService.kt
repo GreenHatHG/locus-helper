@@ -20,9 +20,11 @@ import java.util.IdentityHashMap
 class LocusAutomationService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var parentFolder = "Locus Helper"
-    private var routeFolder = "LocusHelperTest"
-    /** One target folder per file; falls back to repeating the last entry. */
-    private var routeFolders = listOf<String>()
+    /** Full folder path (Library root → leaf) of the file being imported, e.g.
+     *  [路线名, 轨迹文件] or [路线名, 路线名]; multi-level targets are walked level by level. */
+    private var targetPath = listOf("Locus Helper", "LocusHelperTest")
+    /** One target path per file; falls back to repeating the last entry. */
+    private var targetFolders = listOf<List<String>>()
     private var gpxPaths = listOf<String>()
     private var gpxIndex = 0
     private var gpxPath = ""
@@ -47,6 +49,9 @@ class LocusAutomationService : AccessibilityService() {
     private var cachedLocusPkg: String? = null
 
     private var createName = ""
+    /** creation bookkeeping key: full path, so equal leaf names (轨迹文件) under
+     *  different route folders do not collide. */
+    private var createKey = ""
     private var createParentGoal: List<String> = emptyList()
     private var createPhase = CreatePhase.OPEN_FORM
     private var parentPickerOpened = false
@@ -321,11 +326,12 @@ class LocusAutomationService : AccessibilityService() {
         val prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         if (!prefs.getBoolean(KEY_PENDING, false)) return false
         parentFolder = prefs.getString(EXTRA_PARENT_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "Locus Helper"
-        routeFolder = prefs.getString(EXTRA_ROUTE_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "LocusHelperTest"
         gpxPaths = prefs.getString(EXTRA_GPX_PATHS, null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
-        routeFolders = prefs.getString(EXTRA_ROUTE_FOLDERS, null)?.split('\n')
-            ?.filter { it.isNotBlank() }.orEmpty()
-        routeFolder = routeFolders.firstOrNull() ?: routeFolder
+        targetFolders = prefs.getString(EXTRA_ROUTE_FOLDERS, null)?.split('\n')
+            ?.filter { it.isNotBlank() }?.map { it.split('/') }.orEmpty()
+        val legacy = prefs.getString(EXTRA_ROUTE_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "LocusHelperTest"
+        targetPath = targetFolders.firstOrNull()
+            ?: if (legacy.contains('/')) legacy.split('/') else listOf(parentFolder, legacy)
         gpxIndex = 0
         gpxPath = gpxPaths.firstOrNull().orEmpty()
         waitingImportSince = 0L
@@ -452,7 +458,7 @@ class LocusAutomationService : AccessibilityService() {
     private fun stepPickTarget(ui: UiSnapshot) {
         when {
             ui.isPicker -> {
-                val goal = listOf(parentFolder, routeFolder)
+                val goal = targetPath
                 when (val action = driveBrowserToward(ui, goal)) {
                     is BrowserAction.Arrived -> {
                         if (clickBottom(ui, SELECT_LABELS)) {
@@ -533,13 +539,13 @@ class LocusAutomationService : AccessibilityService() {
         pickRecovers = 0
         announce("Importing file ${gpxIndex + 1}/${gpxPaths.size}")
         waitingImportSince = 0L
-        val previousFolder = routeFolder
-        routeFolder = routeFolders.getOrElse(gpxIndex) { routeFolders.lastOrNull() ?: routeFolder }
-        // A different target folder means we may be sitting inside the previous
-        // group's folder; LIB_PREP rolls up to the parent, creates/selects the new
-        // folder, then sends the import intent itself. Same folder: send the import
-        // intent now and let the picker work from the current crumbs.
-        if (routeFolder != previousFolder) {
+        val previousPath = targetPath
+        targetPath = targetFolders.getOrElse(gpxIndex) { targetFolders.lastOrNull() ?: targetPath }
+        // A different target path means we may be sitting inside the previous
+        // group's folder; LIB_PREP rolls up, creates/selects each missing level,
+        // then sends the import intent itself. Same path: send the import intent
+        // now and let the picker work from the current crumbs.
+        if (targetPath != previousPath) {
             state = State.LIB_PREP
         } else {
             beginImport()
@@ -551,7 +557,7 @@ class LocusAutomationService : AccessibilityService() {
         when {
             ui.isImportDialog -> {
                 val actual = ui.editFields.firstOrNull()?.text?.toString()?.trim()
-                if (actual == routeFolder) {
+                if (actual == targetPath.last()) {
                     notifyUser(
                         "File ${gpxIndex + 1}/${gpxPaths.size} ready. Confirm the import in Locus."
                     )
@@ -563,7 +569,7 @@ class LocusAutomationService : AccessibilityService() {
                 } else {
                     verifyRetries++
                     if (verifyRetries > 3) {
-                        fail("目标文件夹校验失败：期望 $routeFolder，实际 $actual")
+                        fail("目标文件夹校验失败：期望 ${targetPath.joinToString("/")}，实际 $actual")
                     } else {
                         state = State.PICK_TARGET
                     }
@@ -599,12 +605,22 @@ class LocusAutomationService : AccessibilityService() {
         if (!canActNow(CLICK_COOLDOWN_MS)) return
 
         val crumbs = ui.crumbs
-        if (!crumbs.isEmpty() && crumbs != listOf(parentFolder)) {
+        val onPath = crumbs.size <= targetPath.size && targetPath.take(crumbs.size) == crumbs
+        if (!crumbs.isEmpty() && !onPath) {
+            // Sitting in a wrong folder (previous group, deeper level): roll up one
+            // step per tick until the crumb trail is a prefix of the target path.
             libMissCount = 0
             if (!clickUpButton(ui)) performGlobalAction(GLOBAL_ACTION_BACK)
             return
         }
-        val targetName = if (crumbs.isEmpty()) parentFolder else routeFolder
+        val targetName = targetPath.getOrNull(crumbs.size)
+        if (targetName == null) {
+            // Every level exists; the import picker navigates to the leaf itself.
+            beginImport()
+            state = State.PICK_TARGET
+            return
+        }
+        val isLeaf = crumbs.size == targetPath.size - 1
         val row = ui.folderRow(targetName)
         if (row != null) {
             libMissCount = 0
@@ -612,11 +628,11 @@ class LocusAutomationService : AccessibilityService() {
             libScrolls = 0
             libScrollPhase = 0
             libRowsSig = ""
-            if (crumbs.isEmpty()) {
-                if (clickNodeOrParent(row)) throttleClick()
-            } else {
+            if (isLeaf) {
                 beginImport()
                 state = State.PICK_TARGET
+            } else if (clickNodeOrParent(row)) {
+                throttleClick()
             }
             return
         }
@@ -630,17 +646,19 @@ class LocusAutomationService : AccessibilityService() {
         if (libMissCount < 6 && libScrolls == 0) return
         // The row may sit below the fold; page through the list before creating a duplicate.
         if (tryScrollForMissing(ui, targetName)) return
-        val lastCreate = createdAtMs[targetName] ?: 0L
-        if (targetName in createdAtMs) {
+        val createKey = (crumbs + targetName).joinToString("/")
+        val lastCreate = createdAtMs[createKey] ?: 0L
+        if (createKey in createdAtMs) {
             if (SystemClock.elapsedRealtime() - lastCreate < 15000) return
-            fail("无法创建文件夹：$targetName")
+            fail("无法创建文件夹：$createKey")
             return
         }
-        startCreate(targetName, if (crumbs.isEmpty()) emptyList() else listOf(parentFolder))
+        startCreate(targetName, crumbs)
     }
 
     private fun startCreate(name: String, parentGoal: List<String>) {
         createName = name
+        createKey = (parentGoal + name).joinToString("/")
         createParentGoal = parentGoal
         createPhase = CreatePhase.OPEN_FORM
         parentPickerOpened = false
@@ -780,7 +798,7 @@ class LocusAutomationService : AccessibilityService() {
                     .maxByOrNull { val b = it.boundsInScreen(); b.width() * b.height() }
                 if (target != null && clickNodeOrParent(target)) {
                     createdNames.add(createName)
-                    createdAtMs[createName] = SystemClock.elapsedRealtime()
+                    createdAtMs[createKey] = SystemClock.elapsedRealtime()
                     submittedAt = SystemClock.elapsedRealtime()
                     throttleClick()
                     state = State.LIB_AFTER_CREATE
@@ -1016,7 +1034,7 @@ class LocusAutomationService : AccessibilityService() {
         announce(
             when (state) {
                 State.START -> "正在启动导入"
-                State.PICK_TARGET -> "正在选择目标文件夹：$parentFolder/$routeFolder"
+                State.PICK_TARGET -> "正在选择目标文件夹：${targetPath.joinToString("/")}"
                 State.VERIFY_TARGET -> "正在核对目标文件夹"
                 State.LIB_PREP -> "正在检查库文件夹"
                 State.LIB_CREATE -> "正在创建文件夹：$createName"
