@@ -26,6 +26,19 @@
 导入并检查结果
 ```
 
+# 当前进度（2026-12-28 晚）
+
+2026-12-28 晚新增（commits `abf7806`..`78aa5ff`，33 个 JUnit 全过）：
+
+1. **小修复**（`abf7806`）：0 objects 文件不再进导入队列（`FileStatus.Empty`）；新一轮文件选择时清理 cacheDir 旧 `import-*.gpx`。
+2. **KML 解析器**（`18da7fc`）：`data/parser/KmlParser.kt`。Point→Waypoint、LineString→Route（Classifier 可重分类）、gx:Track→Track（when/coord 配对）、MultiGeometry 拆分并 warning；Folder 嵌套存入 IR 新字段 `GeoObject.folderPath`（最外层在前）。注意 KML 坐标是 lon,lat[,alt]（与 GPX 相反）；`<name>` 出现在 Placemark 之后也能正确归路径。
+3. **KMZ 解析**（`f51106b`）：`KmzParser` 解压后把每个内嵌 .kml 交给 KmlParser；非 KML 资源计数进 warning；preparer 改为按字节读入并按扩展名分发 .gpx/.kml/.kmz。
+4. **多文件 e2e 回归**（`d413d83` + `4e2f0c3`）：`scripts/emulator_multi_file_test.py` 全自动跑通 pm clear → Locus 首启 → SAF 多选（长按 + DocumentsUI 的 `action_menu_select` 确认，不是 OPEN）→ 3/3 解析 → 无障碍导入三文件，两轮全绿（55s/74s）。修复关键 bug：**GpxExporter 输出 n0: 前缀元素会被 Locus 4.37.1.1 拒收**（"no importable content"），改为无命名空间标签 + 字面 xmlns 属性。服务加 opt-in 测试钩子 `Settings.Global locus_helper_auto_confirm`（默认关，生产仍停在手动确认）；PICK_TARGET/START 加防卡死恢复（超时重发导入 intent / 重启 Locus）。
+5. **Classifier**（`958e26d`）：`data/classifier/Classifier.kt`。归属优先级：KML Folder 层级（同文件夹点入组、纯点文件夹上滚到最近含线祖先）→ GPX 结构（每个 trk/rte 独立组）→ 同文件内名称匹配；距离不用；未归属进 unassignedPoints。Folder 语义仅对非 GPX 源生效。
+6. **分组导出器**（`78aa5ff`）：`data/export/GroupExporter.kt`。每组独立 GPX（trk/rte/wpt、trkseg 保留）+ 未分配点单独文件；文件名非法字符清洗、重名加 ` (n)` 后缀；每个输出重新解析并校验对象数（§8）。
+
+踩坑记录见 `docs/ai-context/handovers/20261228-kml-kmz-classifier-exporter-e2e.md`。待办：UI 接入 Classifier/GroupExporter（筛选、调整归属、确认分组）；KMZ 资源引用未解析（仅计数）；e2e 的冲突对话框（同名内容）路径未覆盖。遗留：手动「导入」确认仍由用户点击（auto-confirm 钩子仅回归用）。
+
 # 当前进度（2026-12-28）
 
 2026-12-28 新增：
