@@ -31,6 +31,11 @@ class LocusAutomationService : AccessibilityService() {
     private var lastTickAt = 0L
     private var lastClickAt = 0L
     private var lastSetTextAt = 0L
+    private var lastPickDebugAt = 0L
+    private var pickTargetSince = 0L
+    private var pickRecovers = 0
+    private var startStallSince = 0L
+    private var startRecovers = 0
     private var lastToast = ""
     private var lastToastAt = 0L
     private var gestureInFlight = false
@@ -334,6 +339,9 @@ class LocusAutomationService : AccessibilityService() {
         createdNames.clear()
         createdAtMs.clear()
         verifyRetries = 0
+        pickRecovers = 0
+        startRecovers = 0
+        startStallSince = 0L
         confirmClickedAt = 0L
         createPhase = CreatePhase.OPEN_FORM
         libMissCount = 0
@@ -417,7 +425,22 @@ class LocusAutomationService : AccessibilityService() {
             state = State.LIB_PREP
             return
         }
-        if (SystemClock.elapsedRealtime() - startedAt < 1200) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - startedAt < 1200) return
+        // The accessibility snapshot can go stale/empty on the map (bottom bar invisible
+        // to the service); relaunch Locus to regenerate window state instead of idling
+        // until the per-file timeout.
+        if (now - startStallSince > 8_000 && startRecovers < 2) {
+            startRecovers++
+            startStallSince = now
+            Log.d(TAG, "START recovery $startRecovers: relaunch Locus")
+            locusPackage().let { p ->
+                packageManager.getLaunchIntentForPackage(p)?.let {
+                    startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }
+            return
+        }
         navigateTowardLibrary(ui)
     }
 
@@ -445,7 +468,26 @@ class LocusAutomationService : AccessibilityService() {
                     if (clickField(fields[0])) throttleClick()
                 }
             }
-            else -> Unit
+            else -> {
+                // Regression diagnostics: report why the picker/import-dialog match failed.
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastPickDebugAt > 2000) {
+                    lastPickDebugAt = now
+                    Log.d(TAG, "PICK_TARGET waiting: edits=${ui.editFields.size} " +
+                        "import=${ui.hasLabel(IMPORT_LABELS)} cancel=${ui.hasLabel(CANCEL_LABELS)} " +
+                        "pickerTitle=${ui.hasTopTitle(PICKER_TITLES)} activity=$activeActivity")
+                }
+                // Non-deterministic Locus state: sometimes the import panel appears but the
+                // folder-picker window never opens. Dismiss it and re-send the import intent
+                // instead of idling until the per-file timeout.
+                if (pickTargetSince == 0L) pickTargetSince = now
+                if (now - pickTargetSince > 10_000 && pickRecovers < 2) {
+                    pickRecovers++
+                    pickTargetSince = now
+                    pressBack("PICK_TARGET: no picker/import dialog, recover attempt $pickRecovers")
+                    beginImport()
+                }
+            }
         }
     }
 
@@ -483,6 +525,7 @@ class LocusAutomationService : AccessibilityService() {
             return
         }
         gpxPath = gpxPaths[gpxIndex]
+        pickRecovers = 0
         announce("Importing file ${gpxIndex + 1}/${gpxPaths.size}")
         waitingImportSince = 0L
         beginImport()
@@ -920,6 +963,7 @@ class LocusAutomationService : AccessibilityService() {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             .putExtra(EXTRA_GPX_PATH, gpxPath)
         startActivity(intent)
+        pickTargetSince = SystemClock.elapsedRealtime()
         lastClickAt = SystemClock.elapsedRealtime()
     }
 

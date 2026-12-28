@@ -173,16 +173,30 @@ def main():
     route = sys.argv[3] if len(sys.argv) > 3 else "MultiFile"
     result = {"serial": serial, "parent": parent, "route": route, "files": FILES}
 
+    # Duplicate-content re-imports trigger Locus's native IGNORE/SKIP/OVERWRITE
+    # dialog, which needs manual handling and derails the flow. Start clean;
+    # reuse of same-name FOLDERS is supported by the flow and stays covered.
+    sh(serial, "pm", "clear", "menion.android.locus")
+    time.sleep(2)
+
     result["started_from_map"] = back_to_map(serial)
     # A leftover picker from an earlier run sits on top of MainActivity and
     # swallows the launch; kill it first.
     sh(serial, "am", "force-stop", "com.android.documentsui")
     time.sleep(1)
     sh(serial, "am", "start", "-n", "com.example.locushelper/.MainActivity")
-    time.sleep(2.5)
-    edits = [n for n in dump(serial).iter("node") if n.get("class") == "android.widget.EditText"]
-    if len(edits) != 2:
-        result["error"] = f"expected 2 EditTexts, got {len(edits)}"
+    edits = wait_for(
+        lambda: (
+            lambda d: [n for n in d.iter("node") if n.get("class") == "android.widget.EditText"]
+        )(dump(serial)) or None,
+        20,
+        2.0,
+    )
+    if edits is None or len(edits) != 2:
+        result["error"] = f"expected 2 EditTexts, got {len(edits or [])}"
+        result["focus"] = next((l.strip() for l in sh(serial, "dumpsys", "window").splitlines()
+                                if "mCurrentFocus=" in l), "")
+        result["ui_texts"] = [n.get("text") for n in dump(serial).iter("node") if n.get("text")][:12]
         print(json.dumps(result, ensure_ascii=False, indent=2)); sys.exit(1)
     edits.sort(key=lambda n: center(n.get("bounds"))[1])
     set_edittext(serial, edits[0].get("bounds"), parent)
