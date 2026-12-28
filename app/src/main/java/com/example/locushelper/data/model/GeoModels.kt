@@ -46,6 +46,8 @@ data class TrackSegment(val points: List<GeoPoint>)
 data class GeoFile(
     val sourceName: String,
     val objects: List<GeoObject>,
+    /** KML `<Document><name>`; the real track/route title for producers like 2bulu. */
+    val documentName: String? = null,
     /** Non-fatal issues (unknown elements, unparsable fields). Content is kept, problem is reported. */
     val warnings: List<String> = emptyList(),
 )

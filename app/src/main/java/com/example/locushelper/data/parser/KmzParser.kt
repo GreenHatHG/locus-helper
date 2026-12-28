@@ -17,6 +17,7 @@ class KmzParser(private val sourceName: String) {
     fun parse(bytes: ByteArray): GeoFile {
         val objects = mutableListOf<GeoObject>()
         val warnings = mutableListOf<String>()
+        var documentName: String? = null
         var kmlCount = 0
         var resourceCount = 0
 
@@ -30,6 +31,7 @@ class KmzParser(private val sourceName: String) {
                             .parse(String(zip.readBytes(), Charsets.UTF_8).reader())
                         objects += inner.objects
                         warnings += inner.warnings.map { "[${entry.name}] $it" }
+                        if (documentName == null) documentName = inner.documentName
                     } else {
                         resourceCount++
                     }
@@ -41,6 +43,11 @@ class KmzParser(private val sourceName: String) {
         if (resourceCount > 0) {
             warnings += "skipped $resourceCount non-KML resource file(s) in KMZ"
         }
-        return GeoFile(sourceName = sourceName, objects = objects, warnings = warnings.toList())
+        return GeoFile(
+            sourceName = sourceName,
+            objects = objects,
+            documentName = documentName,
+            warnings = warnings.toList(),
+        )
     }
 }

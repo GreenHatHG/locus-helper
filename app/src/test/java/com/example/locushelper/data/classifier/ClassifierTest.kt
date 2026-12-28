@@ -17,8 +17,11 @@ class ClassifierTest {
     private fun track(name: String, folder: List<String> = emptyList(), source: String = "a.kml") =
         GeoObject.Track(name, listOf(TrackSegment(listOf(GeoPoint(1.0, 2.0)))), folderPath = folder)
 
-    private fun file(vararg objects: GeoObject, source: String = "a.kml") =
-        GeoFile(source, objects.toList())
+    private fun file(
+        vararg objects: GeoObject,
+        source: String = "a.kml",
+        documentName: String? = null,
+    ) = GeoFile(source, objects.toList(), documentName = documentName)
 
     @Test
     fun `gpx track gets own group, waypoints unassigned`() {
@@ -33,6 +36,39 @@ class ClassifierTest {
         assertEquals("轨迹A", c.groups[0].name)
         assertEquals(0, c.groups[0].points.size)
         assertEquals(listOf("起点"), c.unassignedPoints.map { it.name })
+    }
+
+    @Test
+    fun `2bulu style single line folder takes document name over generic folder name`() {
+        val c = Classifier().classify(
+            listOf(
+                file(
+                    track("轨迹片段1", folder = listOf("轨迹")),
+                    track("轨迹片段2", folder = listOf("轨迹")),
+                    documentName = "2025-12-18 07:31南宁红房子",
+                    source = "2025-12-18 0731南宁红房子.kmz",
+                ),
+            ),
+        )
+
+        assertEquals(1, c.groups.size)
+        assertEquals("2025-12-18 07:31南宁红房子", c.groups[0].name)
+    }
+
+    @Test
+    fun `multiple line folders keep folder names even with document name`() {
+        val c = Classifier().classify(
+            listOf(
+                file(
+                    track("轨迹片段1", folder = listOf("北线")),
+                    track("轨迹片段2", folder = listOf("南线")),
+                    documentName = "西藏之旅",
+                ),
+            ),
+        )
+
+        assertEquals(2, c.groups.size)
+        assertEquals(setOf("北线", "南线"), c.groups.map { it.name }.toSet())
     }
 
     @Test

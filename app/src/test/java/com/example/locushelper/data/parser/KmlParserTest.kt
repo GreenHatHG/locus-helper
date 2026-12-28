@@ -46,6 +46,31 @@ class KmlParserTest {
     }
 
     @Test
+    fun `document name is captured even when it appears after placemarks`() {
+        // 2bulu exports put the real title in <Document><name> after the folders.
+        val file = parse(
+            """
+            <Document>
+              <Folder><name>标注点</name>
+                <Placemark><name>起点</name><Point><coordinates>121.0,25.0</coordinates></Point></Placemark>
+              </Folder>
+              <Folder><name>轨迹</name>
+                <Placemark><name>轨迹片段1</name>
+                  <gx:Track xmlns:gx="http://www.google.com/kml/ext/2.2">
+                    <when>2026-01-01T00:00:00Z</when><gx:coord>121.0 25.0 10</gx:coord>
+                  </gx:Track>
+                </Placemark>
+              </Folder>
+              <name><![CDATA[2025-12-18 07:31南宁红房子]]></name>
+            </Document>
+            """.trimIndent(),
+        )
+
+        assertEquals(2, file.objects.size)
+        assertEquals("2025-12-18 07:31南宁红房子", file.documentName)
+    }
+
+    @Test
     fun `parses point linestring and gx track into IR`() {
         val file = parse(
             """

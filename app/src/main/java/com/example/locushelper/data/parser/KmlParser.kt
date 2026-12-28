@@ -22,6 +22,7 @@ import java.time.Instant
 class KmlParser(private val sourceName: String) {
 
     private val warnings = mutableListOf<String>()
+    private var documentName: String? = null
 
     fun parse(reader: Reader): GeoFile {
         val parser = XmlPullParserFactory.newInstance().apply {
@@ -43,7 +44,12 @@ class KmlParser(private val sourceName: String) {
             event = parser.next()
         }
         if (!rootSeen) throw ParseException("not a KML document: missing <kml> root")
-        return GeoFile(sourceName = sourceName, objects = objects, warnings = warnings.toList())
+        return GeoFile(
+            sourceName = sourceName,
+            objects = objects,
+            documentName = documentName,
+            warnings = warnings.toList(),
+        )
     }
 
     /** Children shared by `<kml>` top level and `<Document>`. */
@@ -59,12 +65,23 @@ class KmlParser(private val sourceName: String) {
         }
     }
 
+    /** Document <name> may come after its children (like Folder), so collect first. */
     private fun parseDocument(parser: XmlPullParser, out: MutableList<GeoObject>) {
+        var name: String? = null
+        val mine = mutableListOf<GeoObject>()
+
         var event = parser.next()
         while (!(event == XmlPullParser.END_TAG && parser.name == "Document")) {
-            if (event == XmlPullParser.START_TAG) dispatchContainerChild(parser, out)
+            if (event == XmlPullParser.START_TAG) {
+                when (parser.name) {
+                    "name" -> name = parser.nextTextOrNull()
+                    else -> dispatchContainerChild(parser, mine)
+                }
+            }
             event = parser.next()
         }
+        out += mine
+        if (documentName == null) documentName = name
     }
 
     /**

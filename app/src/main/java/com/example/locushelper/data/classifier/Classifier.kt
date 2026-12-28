@@ -53,7 +53,7 @@ class Classifier {
                 val pts = if (kmlLike) waypoints.filter { it.folderPath == folder } else emptyList()
                 groups += RouteGroup(
                     id = "${file.sourceName}#${groups.size}",
-                    name = groupName(folderLines, folder),
+                    name = groupName(folderLines, folder, file.documentName, linesByFolder.size == 1),
                     lines = folderLines,
                     points = pts,
                     folderPath = folder,
@@ -98,16 +98,35 @@ class Classifier {
         return Classification(groups = groups, unassignedPoints = unassigned)
     }
 
-    private fun groupName(folderLines: List<GeoObject>, folder: List<String>): String =
-        folderLines.singleOrNull()?.name
+    /**
+     * Producers like 2bulu put the real title only in <Document><name> while folder and
+     * line names are generic ("轨迹" / "轨迹片段1"). Generic line names are skipped so
+     * the document name (one line folder in the file) or the folder name can surface.
+     */
+    private fun groupName(
+        folderLines: List<GeoObject>,
+        folder: List<String>,
+        documentName: String?,
+        singleLineFolder: Boolean,
+    ): String =
+        folderLines.singleOrNull()?.name?.takeIf { !isGenericLineName(it) }
+            ?: documentName?.takeIf { singleLineFolder && it.isNotBlank() }
             ?: folder.lastOrNull()?.takeIf { it.isNotBlank() }
             ?: folderLines.first().name
             ?: "未命名路线"
+
+    private fun isGenericLineName(name: String): Boolean =
+        name.isBlank() || GENERIC_LINE_NAME.matches(name.trim())
 
     private fun nameMatches(lineName: String?, pointName: String?): Boolean {
         if (lineName.isNullOrBlank() || pointName.isNullOrBlank()) return false
         val line = lineName.trim()
         val point = pointName.trim()
         return point.startsWith(line) || line.startsWith(point)
+    }
+
+    private companion object {
+        /** 2bulu splits one recording into "轨迹片段1", "轨迹片段2", … — not a real title. */
+        val GENERIC_LINE_NAME = Regex("轨迹片段\\d*")
     }
 }
