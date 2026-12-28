@@ -1,0 +1,110 @@
+package com.example.locushelper.ui.review
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.locushelper.data.GpxImportPreparer
+import com.example.locushelper.data.classifier.Classifier
+import com.example.locushelper.data.export.GroupExporter
+import com.example.locushelper.data.model.GeoObject
+import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.File
+import javax.inject.Inject
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Owns the whole import pipeline: SAF parsing → classification → user review state →
+ * per-group export. The UI layer only reads [state] and calls the adjustment methods;
+ * no business logic lives in composables (AGENTS.md 架构约束).
+ */
+@HiltViewModel
+class ImportViewModel @Inject constructor(
+    private val preparer: GpxImportPreparer,
+    private val exporter: GroupExporter,
+) : ViewModel() {
+
+    data class UiState(
+        val preparing: Boolean = false,
+        val files: List<GpxImportPreparer.PreparedFile> = emptyList(),
+        val review: ReviewState = ReviewState(),
+        val exporting: Boolean = false,
+        val exported: List<GroupExporter.ExportEntry> = emptyList(),
+        val exportErrors: List<String> = emptyList(),
+    ) {
+        val hasParsedFiles: Boolean get() = files.any { it.status is GpxImportPreparer.FileStatus.Parsed }
+        val okFileCount: Int get() = files.count { !it.isError && it.status != GpxImportPreparer.FileStatus.Empty }
+    }
+
+    private val _state = MutableStateFlow(UiState())
+    val state: StateFlow<UiState> = _state.asStateFlow()
+
+    fun onFilesSelected(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            preparer.clearStaleImports()
+            _state.update {
+                UiState(preparing = true)
+            }
+            for (uri in uris) {
+                val prepared = preparer.prepare(uri)
+                _state.update { it.copy(files = it.files + prepared) }
+            }
+            val parsed = _state.value.files
+                .mapNotNull { (it.status as? GpxImportPreparer.FileStatus.Parsed)?.geoFile }
+            val classification = Classifier().classify(parsed)
+            _state.update {
+                it.copy(preparing = false, review = ReviewState.fromClassification(classification))
+            }
+        }
+    }
+
+    fun toggleGroup(groupId: String) = updateReview { it.toggle(groupId) }
+    fun selectAllGroups() = updateReview { it.selectAll() }
+    fun deselectAllGroups() = updateReview { it.deselectAll() }
+    fun renameGroup(groupId: String, name: String) = updateReview { it.rename(groupId, name) }
+    fun assignPoint(groupId: String, waypoint: GeoObject.Waypoint) =
+        updateReview { it.assign(groupId, waypoint) }
+    fun unassignPoint(groupId: String, waypoint: GeoObject.Waypoint) =
+        updateReview { it.unassign(groupId, waypoint) }
+
+    private inline fun updateReview(transform: (ReviewState) -> ReviewState) {
+        _state.update { it.copy(review = transform(it.review)) }
+    }
+
+    /**
+     * Confirms the current selection: exports each selected group as an independent GPX
+     * under [outputDir] and returns the file → target-folder mapping for the automation.
+     */
+    fun confirmSelection(outputDir: File) {
+        val current = _state.value
+        if (current.exporting || !current.hasParsedFiles) return
+        viewModelScope.launch {
+            _state.update { it.copy(exporting = true, exported = emptyList(), exportErrors = emptyList()) }
+            val classification = current.review.toClassification()
+                .let(::onlySelected)
+            val result = withContext(Dispatchers.IO) { exporter.export(classification, outputDir) }
+            _state.update {
+                it.copy(
+                    exporting = false,
+                    exported = result.entries,
+                    exportErrors = result.errors,
+                )
+            }
+        }
+    }
+
+    /** Deselected groups are dropped, not kept unselected, per AGENTS.md §4 confirmation. */
+    private fun onlySelected(classification: Classifier.Classification): Classifier.Classification {
+        val selected = _state.value.review.selectedGroups.map { it.id }.toSet()
+        return Classifier.Classification(
+            groups = classification.groups.filter { it.id in selected },
+            unassignedPoints = classification.unassignedPoints,
+        )
+    }
+}

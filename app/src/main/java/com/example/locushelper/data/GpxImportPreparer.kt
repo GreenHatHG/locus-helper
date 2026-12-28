@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.example.locushelper.data.export.GpxExporter
+import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.parser.GpxParser
 import com.example.locushelper.data.parser.KmlParser
 import com.example.locushelper.data.parser.KmzParser
@@ -20,7 +21,13 @@ import java.io.File
 class GpxImportPreparer(private val context: Context) {
 
     sealed interface FileStatus {
-        data class Parsed(val gpxFile: File, val objectCount: Int, val warnings: List<String>) : FileStatus
+        /** geoFile is the parsed IR; gpxFile is the round-trip export for direct import. */
+        data class Parsed(
+            val gpxFile: File,
+            val geoFile: GeoFile,
+            val objectCount: Int,
+            val warnings: List<String>,
+        ) : FileStatus
 
         /** File parsed fine but contains no geographic objects; never queued for import. */
         data object Empty : FileStatus
@@ -69,7 +76,7 @@ class GpxImportPreparer(private val context: Context) {
         if (geoFile.objects.isEmpty()) return FileStatus.Empty
         val out = File(context.cacheDir, "import-${System.nanoTime()}.gpx")
         GpxExporter().export(geoFile, out)
-        return FileStatus.Parsed(out, geoFile.objects.size, geoFile.warnings)
+        return FileStatus.Parsed(out, geoFile, geoFile.objects.size, geoFile.warnings)
     }
 
     private fun queryDisplayName(uri: Uri): String {

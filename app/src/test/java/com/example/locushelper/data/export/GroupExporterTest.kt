@@ -108,4 +108,27 @@ class GroupExporterTest {
         assertTrue(result.errors.isEmpty())
         assertEquals(1, result.files.size)
     }
+
+    @Test
+    fun `entries map each file to its target route folder`() {
+        val c = classification(
+            GeoFile(
+                "a.kml",
+                listOf(
+                    track("轨迹01", folder = listOf("北线", "轨迹01")),
+                    wpt("起点", folder = listOf("北线", "轨迹01")),
+                    track("轨迹02", folder = listOf("北线", "轨迹02")),
+                    wpt("孤点", folder = listOf("其他")),
+                ),
+            ),
+        )
+
+        val result = GroupExporter().export(c, tmp.newFolder("out6"))
+
+        assertTrue(result.errors.isEmpty())
+        assertEquals(3, result.entries.size)
+        assertEquals(listOf("轨迹01", "轨迹02", "未分配地点"), result.entries.map { it.targetFolder })
+        assertEquals(listOf(false, false, true), result.entries.map { it.unassigned })
+        assertEquals(result.files, result.entries.map { it.file })
+    }
 }
