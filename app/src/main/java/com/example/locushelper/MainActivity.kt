@@ -39,8 +39,10 @@ import androidx.compose.ui.unit.sp
 import com.example.locushelper.data.GpxImportPreparer
 import com.example.locushelper.data.GpxImportPreparer.FileStatus
 import kotlinx.coroutines.launch
+import dagger.hilt.android.AndroidEntryPoint
 import locus.api.android.utils.LocusUtils
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {

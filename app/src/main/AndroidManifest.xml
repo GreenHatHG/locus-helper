@@ -11,6 +11,7 @@
     </queries>
 
     <application
+        android:name=".LocusHelperApplication"
         android:theme="@style/AppTheme"
         android:label="Locus Helper"
         android:allowBackup="false"
