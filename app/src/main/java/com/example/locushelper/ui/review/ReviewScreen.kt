@@ -1,6 +1,6 @@
 package com.example.locushelper.ui.review
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.Icon
@@ -81,22 +83,12 @@ fun ReviewScreen(
             )
         },
         bottomBar = {
-            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            ElevatedCard(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = state.parentFolder,
-                        onValueChange = viewModel::setParentFolder,
-                        singleLine = true,
-                        label = { Text("父文件夹名称") },
-                        supportingText = { Text("所有路线的文件夹都会建在它下面") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             "已选 ${state.review.selectedGroups.size} / ${state.review.groups.size} 组",
+                            style = MaterialTheme.typography.titleSmall,
                             modifier = Modifier.weight(1f),
                         )
                         if (state.review.allSelected) {
@@ -127,6 +119,23 @@ fun ReviewScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            item {
+                Text(
+                    "导出目标",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = state.parentFolder,
+                    onValueChange = viewModel::setParentFolder,
+                    singleLine = true,
+                    label = { Text("父文件夹名称") },
+                    supportingText = { Text("所有路线的文件夹都会建在它下面") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             item {
                 Text(
                     "路线分组",
@@ -183,31 +192,51 @@ private fun GroupCard(
     onUnassign: (GeoObject.Waypoint) -> Unit,
 ) {
     var expanded by remember(group.id) { mutableStateOf(group.points.size <= 5) }
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        onClick = onToggle,
+        colors = CardDefaults.cardColors(
+            containerColor = if (group.selected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            },
+        ),
+        border = if (group.selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            null
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = group.selected, onCheckedChange = { onToggle() })
-                Text(
-                    group.name.ifBlank { "未命名路线" },
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onRename() },
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        group.name.ifBlank { "未命名路线" },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        listOfNotNull(
+                            group.sourceName,
+                            "${group.lineCount} 条线",
+                            "${group.points.size} 个地点",
+                        ).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 IconButton(onClick = onRename) {
                     Icon(Icons.Default.Edit, contentDescription = "重命名")
                 }
             }
-            Text(
-                listOfNotNull(
-                    group.sourceName,
-                    "${group.lineCount} 条线",
-                    "${group.points.size} 个地点",
-                    group.folderPath.takeIf { it.isNotEmpty() }?.joinToString(" / "),
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (group.folderPath.isNotEmpty()) {
+                Text(
+                    group.folderPath.joinToString(" / "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             if (group.points.isNotEmpty()) {
                 TextButton(onClick = { expanded = !expanded }) {
                     Text(if (expanded) "收起地点" else "展开地点 (${group.points.size})")
