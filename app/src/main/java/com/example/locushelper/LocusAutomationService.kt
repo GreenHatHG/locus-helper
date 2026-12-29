@@ -13,7 +13,6 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 import locus.api.android.utils.LocusUtils
 import java.util.IdentityHashMap
 
@@ -38,6 +37,9 @@ class LocusAutomationService : AccessibilityService() {
     private var state = State.START
     private var configured = false
     private var startedAt = 0L
+    /** Per-file elapsed clock for the progress pill; ticks only when the file changes. */
+    private var fileStartedAt = 0L
+    private var lastProgressRefreshAt = 0L
     private var lastTickAt = 0L
     private var lastClickAt = 0L
     private var lastSetTextAt = 0L
@@ -47,13 +49,12 @@ class LocusAutomationService : AccessibilityService() {
     private var pickMissRetries = 0
     private var startStallSince = 0L
     private var startRecovers = 0
-    private var lastToast = ""
-    private var lastToastAt = 0L
     private var gestureInFlight = false
     private var announcedState: State? = null
     private var activeActivity = ""
     private var tickScheduled = false
     private var cachedLocusPkg: String? = null
+    private var progressOverlay: LocusProgressOverlay? = null
 
     private var createName = ""
     /** Remaining distinct target folder paths (after the first) that LIB_PREP must
@@ -330,6 +331,7 @@ class LocusAutomationService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        progressOverlay?.hideNow()
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -357,6 +359,7 @@ class LocusAutomationService : AccessibilityService() {
                 fail("无障碍执行异常：${exception.javaClass.simpleName}")
                 return
             }
+            refreshProgress()
             scheduleTick(200)
         }
     }
@@ -385,6 +388,8 @@ class LocusAutomationService : AccessibilityService() {
         state = State.START
         announcedState = null
         startedAt = SystemClock.elapsedRealtime()
+        fileStartedAt = startedAt
+        lastProgressRefreshAt = 0L
         lastClickAt = 0L
         lastSetTextAt = 0L
         missingScrolls = 0
@@ -513,9 +518,6 @@ class LocusAutomationService : AccessibilityService() {
                         if (clickBottom(ui, SELECT_LABELS)) {
                             // No auto-verification of the dialog field: the user
                             // checks the target folder at the native confirm step.
-                            notifyUser(
-                                "File ${gpxIndex + 1}/${gpxPaths.size} ready. Confirm the import in Locus."
-                            )
                             startedAt = SystemClock.elapsedRealtime()
                             waitingImportSince = 0L
                             state = State.WAIT_IMPORT
@@ -622,12 +624,13 @@ class LocusAutomationService : AccessibilityService() {
         if (now - waitingImportSince < 3000) return
         gpxIndex++
         if (gpxIndex >= gpxPaths.size) {
-            notifyUser("All ${gpxPaths.size} file(s) handed to Locus.")
+            progressOverlay?.finish("完成：${gpxPaths.size} 个文件已交给 Locus", success = true)
             state = State.DONE
             configured = false
             return
         }
         gpxPath = gpxPaths[gpxIndex]
+        fileStartedAt = now
         pickRecovers = 0
         pickMissRetries = 0
         announce("Importing file ${gpxIndex + 1}/${gpxPaths.size}")
@@ -1218,29 +1221,21 @@ class LocusAutomationService : AccessibilityService() {
 
     private fun announce(message: String) = Log.d(TAG, message)
 
-    private fun notifyUser(message: String) {
-        val now = System.currentTimeMillis()
-        if (message == lastToast && now - lastToastAt < 2000) return
-        lastToast = message
-        lastToastAt = now
-        Log.i(TAG, "toast: $message")
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    private fun stateText(): String = when (state) {
+        State.START -> "正在启动导入"
+        State.PICK_TARGET -> "正在选择目标文件夹：${targetPath.joinToString("/")}"
+        State.LIB_PREP -> "正在检查库文件夹"
+        State.LIB_CREATE -> "正在创建文件夹：$createName"
+        State.LIB_AFTER_CREATE -> "文件夹已提交，返回列表"
+        State.WAIT_IMPORT -> "等待导入确认（第 ${gpxIndex + 1}/${gpxPaths.size} 个文件）"
+        State.DONE -> "无障碍流程结束"
     }
 
     private fun announceState() {
         if (state == announcedState) return
         announcedState = state
-        announce(
-            when (state) {
-                State.START -> "正在启动导入"
-                State.PICK_TARGET -> "正在选择目标文件夹：${targetPath.joinToString("/")}"
-                State.LIB_PREP -> "正在检查库文件夹"
-                State.LIB_CREATE -> "正在创建文件夹：$createName"
-                State.LIB_AFTER_CREATE -> "文件夹已提交，返回列表"
-                State.WAIT_IMPORT -> "等待导入确认（第 ${gpxIndex + 1}/${gpxPaths.size} 个文件）"
-                State.DONE -> "无障碍流程结束"
-            }
-        )
+        announce(stateText())
+        refreshProgress(force = true)
     }
 
     private val gestureCallbackThread = android.os.HandlerThread("locus-gesture-cb").apply { start() }
@@ -1298,9 +1293,28 @@ class LocusAutomationService : AccessibilityService() {
     }
 
     private fun fail(message: String) {
-        notifyUser(message)
+        Log.w(TAG, "failed: $message")
+        progressOverlay?.finish(message, success = false)
         state = State.DONE
         configured = false
+    }
+
+    private fun refreshProgress(force: Boolean = false) {
+        if (state == State.DONE) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - lastProgressRefreshAt < 1000) return
+        lastProgressRefreshAt = now
+        var overlay = progressOverlay
+        if (overlay == null) {
+            overlay = LocusProgressOverlay(this)
+            progressOverlay = overlay
+        }
+        overlay.update(
+            gpxIndex + 1,
+            gpxPaths.size,
+            ((now - fileStartedAt) / 1000).toInt(),
+            stateText(),
+        )
     }
 
     private fun autoConfirmEnabled(): Boolean =

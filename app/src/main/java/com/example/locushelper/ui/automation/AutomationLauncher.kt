@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
-import android.widget.Toast
 import com.example.locushelper.LocusAutomationService
 import com.example.locushelper.data.export.GroupExporter
 import locus.api.android.utils.LocusUtils
@@ -16,7 +15,7 @@ object AutomationLauncher {
 
     fun launch(context: Context, entries: List<GroupExporter.ExportEntry>): String {
         val locus = LocusUtils.getActiveVersion(context)
-            ?: return "Locus Map was not found"
+            ?: return "未找到 Locus Map"
         if (entries.isEmpty()) return "没有可导入的分组"
         if (!isAutomationEnabled(context)) {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -41,10 +40,9 @@ object AutomationLauncher {
             .putBoolean(LocusAutomationService.KEY_PENDING, true)
             .apply()
         val locusIntent = context.packageManager.getLaunchIntentForPackage(locus.packageName)
-            ?: return "Locus Map could not be opened"
-        Toast.makeText(context, "已启动无障碍流程，等待 Locus", Toast.LENGTH_SHORT).show()
+            ?: return "无法打开 Locus Map"
         context.startActivity(locusIntent)
-        return "Automation started. Locus will ask for final import confirmation."
+        return "已启动无障碍流程，Locus 将停留在最终导入确认"
     }
 
     fun isAutomationEnabled(context: Context): Boolean {

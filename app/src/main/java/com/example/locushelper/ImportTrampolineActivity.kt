@@ -15,12 +15,12 @@ class ImportTrampolineActivity : Activity() {
         val gpxPath = intent.getStringExtra(LocusAutomationService.EXTRA_GPX_PATH)
         val file = gpxPath?.let(::File)
         when {
-            locus == null -> toast("Locus Map was not found")
-            file == null || !file.isFile -> toast("GPX file was not found")
+            locus == null -> toast("未找到 Locus Map")
+            file == null || !file.isFile -> toast("未找到 GPX 文件")
             else -> {
                 val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
                 if (!ActionFiles.importFileLocus(this, uri, "application/gpx+xml", locus, true)) {
-                    toast("Locus could not receive the GPX")
+                    toast("Locus 无法接收该 GPX 文件")
                 }
             }
         }
