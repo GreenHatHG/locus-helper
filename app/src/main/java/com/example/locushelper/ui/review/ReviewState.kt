@@ -2,6 +2,8 @@ package com.example.locushelper.ui.review
 
 import com.example.locushelper.data.classifier.Classifier
 import com.example.locushelper.data.model.GeoObject
+import com.example.locushelper.data.stats.RouteStats
+import com.example.locushelper.data.stats.RouteStatsCalculator
 
 /**
  * Pure, immutable UI state for the review screen (AGENTS.md §4). All user adjustments
@@ -23,6 +25,7 @@ data class ReviewState(
         val folderPath: List<String>,
         val sourceName: String,
         val selected: Boolean = true,
+        val stats: RouteStats = RouteStats(),
     ) {
         val lineCount: Int get() = lines.size
     }
@@ -42,6 +45,7 @@ data class ReviewState(
                     points = it.points,
                     folderPath = it.folderPath,
                     sourceName = it.sourceName,
+                    stats = RouteStatsCalculator.calculate(it.lines),
                 )
             },
         )
