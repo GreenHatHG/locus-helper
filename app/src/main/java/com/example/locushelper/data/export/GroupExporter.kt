@@ -3,26 +3,28 @@ package com.example.locushelper.data.export
 import com.example.locushelper.data.classifier.Classifier
 import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
+import com.example.locushelper.data.model.TrackSegment
 import com.example.locushelper.data.parser.GpxParser
 import java.io.File
 import javax.inject.Inject
 
 /**
- * Writes each confirmed group as the two-level Locus folder plan:
+ * Writes each confirmed group into one shared parent folder:
  *
  * ```
- * <路线名>/
- * ├── 轨迹文件/                ← one GPX per line object
- * │   ├── <路线名>-1.gpx       ← several lines: <路线名>-1, <路线名>-2 …
- * │   └── <轨迹名>.gpx         ← exactly one line: its own name from the source file
+ * <父文件夹>/
  * └── <路线名>/
- *     └── <路线名>.gpx         ← every waypoint of the group in one file
+ *     ├── <路线名>.gpx       ← ALL lines of the group in one multi-trk file
+ *     │                        (single line keeps its own name; several lines are
+ *     │                         renamed <路线名>-1, <路线名>-2 … inside the file)
+ *     └── <路线名> (2).gpx   ← every waypoint of the group in one file
  * ```
  *
- * A group without line objects (pure waypoint file) exports just the waypoint file at
- * the top level; a group without waypoints has no second level. Every output file is
- * re-parsed as a self-check (§8): a file whose object count does not survive the round
- * trip is reported as an error instead of being passed on silently.
+ * Track and points files sit side by side in the route folder; the points file name
+ * collides with the track file and gets the " (n)" suffix. One GPX per group keeps
+ * the Locus import count at two dialogs per group instead of one per line. Every
+ * output file is re-parsed as a self-check (§8): a file whose object count does not
+ * survive the round trip is reported as an error instead of being passed on silently.
  */
 class GroupExporter @Inject constructor() {
 
@@ -35,8 +37,13 @@ class GroupExporter @Inject constructor() {
         val errors: List<String>,
     )
 
-    fun export(classification: Classifier.Classification, outputDir: File): ExportResult {
+    fun export(
+        classification: Classifier.Classification,
+        outputDir: File,
+        parentFolder: String = DEFAULT_PARENT_FOLDER,
+    ): ExportResult {
         outputDir.mkdirs()
+        val parent = sanitizeFolderName(parentFolder)
         val files = mutableListOf<File>()
         val entries = mutableListOf<ExportEntry>()
         val errors = mutableListOf<String>()
@@ -58,21 +65,40 @@ class GroupExporter @Inject constructor() {
 
         for (group in classification.groups) {
             val routeName = sanitizeFolderName(group.name)
-            group.lines.forEachIndexed { i, line ->
-                val base = if (group.lines.size == 1) {
-                    sanitizeFolderName(line.name.orEmpty()).ifBlank { routeName }
+            if (group.lines.isNotEmpty()) {
+                // Locus displays the object name, not the file name; generic source
+                // names like 轨迹片段1 must not leak into the library listing. A
+                // multi-line group becomes ONE track named after the route (the user
+                // wants a single object after the merge, not 路线名-1/-2); original
+                // lines survive as trkseg, so no points get fused across lines.
+                val merged = if (group.lines.size == 1) {
+                    val line = group.lines.first()
+                    renameLine(line, sanitizeFolderName(line.name.orEmpty()).ifBlank { routeName })
                 } else {
-                    "$routeName-${i + 1}"
+                    GeoObject.Track(
+                        routeName,
+                        group.lines.flatMap { line ->
+                            when (line) {
+                                is GeoObject.Track -> line.segments
+                                is GeoObject.Route -> listOf(TrackSegment(line.points))
+                                is GeoObject.Waypoint -> emptyList()
+                            }
+                        },
+                    )
                 }
-                write(listOf(routeName, TRACKS_DIR), base, listOf(line))
+                write(listOf(parent, routeName), routeName, listOf(merged))
             }
             if (group.points.isNotEmpty()) {
-                val targetPath =
-                    if (group.lines.isEmpty()) listOf(routeName) else listOf(routeName, routeName)
-                write(targetPath, routeName, group.points)
+                write(listOf(parent, routeName), routeName, group.points)
             }
         }
         return ExportResult(files = files, entries = entries, errors = errors)
+    }
+
+    private fun renameLine(line: GeoObject, name: String): GeoObject = when (line) {
+        is GeoObject.Track -> line.copy(name = name)
+        is GeoObject.Route -> line.copy(name = name)
+        is GeoObject.Waypoint -> line
     }
 
     /** The Locus folder name must be a single clean line: newlines would corrupt the
@@ -95,7 +121,8 @@ class GroupExporter @Inject constructor() {
     }
 
     private companion object {
+        // Placeholder until the UI gains a parent-folder input (§5 自定义父文件夹名称).
+        const val DEFAULT_PARENT_FOLDER = "南宁红房子"
         val ILLEGAL = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
-        const val TRACKS_DIR = "轨迹文件"
     }
 }
