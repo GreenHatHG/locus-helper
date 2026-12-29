@@ -69,6 +69,19 @@ class ImportViewModel @Inject constructor(
         _state.update { it.copy(parentFolder = name) }
     }
 
+    /** Drops one prepared file and any groups classified from it. */
+    fun removeFile(uri: Uri) {
+        _state.update { s ->
+            val target = s.files.firstOrNull { it.uri == uri } ?: return@update s
+            s.copy(
+                files = s.files.filter { it.uri != uri },
+                review = s.review.copy(
+                    groups = s.review.groups.filter { it.sourceName != target.displayName },
+                ),
+            )
+        }
+    }
+
     fun toggleGroup(groupId: String) = updateReview { it.toggle(groupId) }
     fun selectAllGroups() = updateReview { it.selectAll() }
     fun deselectAllGroups() = updateReview { it.deselectAll() }
