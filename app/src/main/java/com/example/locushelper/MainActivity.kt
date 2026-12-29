@@ -55,9 +55,6 @@ class MainActivity : ComponentActivity() {
                 HomeScreen(
                     viewModel = viewModel,
                     onStartReview = { navController.navigate(Routes.REVIEW) },
-                    onOpenAccessibilitySettings = {
-                        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    },
                 )
             }
             composable(Routes.REVIEW) {

@@ -33,23 +33,47 @@ class GpxImportPreparer(private val context: Context) {
         data object Empty : FileStatus
 
         data class Failed(val message: String) : FileStatus
+
+        /** Registered but not parsed yet; parsing waits for an explicit user action. */
+        data object Pending : FileStatus
     }
 
-    data class PreparedFile(val uri: Uri, val displayName: String, val status: FileStatus) {
+    data class PreparedFile(
+        val uri: Uri,
+        val displayName: String,
+        val sizeBytes: Long?,
+        val status: FileStatus,
+    ) {
         val isError: Boolean get() = status is FileStatus.Failed
+    }
+
+    /** Lists the file (name + size) without reading or parsing its content. */
+    fun register(uri: Uri): PreparedFile {
+        val name = try {
+            queryDisplayName(uri)
+        } catch (e: Exception) {
+            "unknown.gpx"
+        }
+        val size = try {
+            querySize(uri)
+        } catch (e: Exception) {
+            null
+        }
+        return PreparedFile(uri, name, size, FileStatus.Pending)
     }
 
     suspend fun prepare(uri: Uri): PreparedFile = withContext(Dispatchers.IO) {
         // DisplayName lookup can throw too (revoked grant, dead provider), so it shares
         // the per-file catch: one bad Uri must never take down the whole batch.
         var name = "unknown.gpx"
+        val size = try { querySize(uri) } catch (e: Exception) { null }
         val status = try {
             name = queryDisplayName(uri)
             parseAndExport(uri, name)
         } catch (e: Exception) {
             FileStatus.Failed(e.message ?: e.javaClass.simpleName)
         }
-        PreparedFile(uri, name, status)
+        PreparedFile(uri, name, size, status)
     }
 
     /**
@@ -77,6 +101,20 @@ class GpxImportPreparer(private val context: Context) {
         val out = File(context.cacheDir, "import-${System.nanoTime()}.gpx")
         GpxExporter().export(geoFile, out)
         return FileStatus.Parsed(out, geoFile, geoFile.objects.size, geoFile.warnings)
+    }
+
+    private fun querySize(uri: Uri): Long? {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0)) {
+                val raw = cursor.getLong(0)
+                if (raw > 0) return raw
+            }
+        }
+        return null
     }
 
     private fun queryDisplayName(uri: Uri): String {

@@ -1,11 +1,7 @@
 package com.example.locushelper.ui.home
 
-import android.content.Context
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -31,25 +27,21 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Route
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -66,7 +57,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.locushelper.LocusAutomationService
 import com.example.locushelper.data.GpxImportPreparer.FileStatus
 import com.example.locushelper.data.GpxImportPreparer.PreparedFile
 import com.example.locushelper.ui.components.DockedBottomBar
@@ -75,13 +65,13 @@ import com.example.locushelper.ui.components.LocusPrimaryButton
 import com.example.locushelper.ui.components.MetaChip
 import com.example.locushelper.ui.review.ImportViewModel
 import com.example.locushelper.ui.theme.LocusTheme
+import java.util.Locale
 
 /** Home: pick files, show parse results, hand over to the review screen. */
 @Composable
 fun HomeScreen(
     viewModel: ImportViewModel,
     onStartReview: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
 ) {
     val state by viewModel.state.collectAsState()
     val filePicker = rememberLauncherForActivityResult(
@@ -89,6 +79,15 @@ fun HomeScreen(
     ) { uris -> viewModel.onFilesSelected(uris) }
 
     val hasFiles = state.files.isNotEmpty() || state.preparing
+    var awaitingParse by remember { mutableStateOf(false) }
+
+    // Parsing is user-triggered; jump to review once the requested round completes.
+    LaunchedEffect(awaitingParse, state.preparing, state.hasPendingFiles) {
+        if (awaitingParse && !state.preparing && !state.hasPendingFiles) {
+            awaitingParse = false
+            if (state.hasParsedFiles) onStartReview()
+        }
+    }
 
     Scaffold(
         containerColor = LocusTheme.colors.canvas,
@@ -96,9 +95,16 @@ fun HomeScreen(
             if (hasFiles) {
                 DockedBottomBar {
                     LocusPrimaryButton(
-                        text = if (state.preparing) "解析中…" else "开始整理（${state.files.size} 个文件）",
-                        enabled = state.hasParsedFiles && !state.preparing,
-                        onClick = onStartReview,
+                        text = when {
+                            state.preparing -> "解析中…"
+                            state.hasParsedFiles && state.hasPendingFiles -> "解析新文件"
+                            else -> "解析并整理（${state.files.size} 个文件）"
+                        },
+                        enabled = state.hasPendingFiles && !state.preparing,
+                        onClick = {
+                            awaitingParse = true
+                            viewModel.parsePendingFiles()
+                        },
                         trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                     )
                 }
@@ -116,7 +122,6 @@ fun HomeScreen(
             FileListContent(
                 viewModel = viewModel,
                 onPickFiles = { filePicker.launch(arrayOf("*/*")) },
-                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -359,29 +364,14 @@ private fun WorkflowStep(index: String, label: String) {
     }
 }
 
-/** File list page: header + add button, file cards, collapsible import settings. */
+/** File list page: header + add button and file cards; parsing starts on demand. */
 @Composable
 private fun FileListContent(
     viewModel: ImportViewModel,
     onPickFiles: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsState()
-    val context = LocalContext.current
-    val prefs = remember {
-        context.getSharedPreferences(LocusAutomationService.PREFS_NAME, Context.MODE_PRIVATE)
-    }
-    var autoConfirm by remember {
-        mutableStateOf(prefs.getBoolean(LocusAutomationService.KEY_AUTO_CONFIRM, false))
-    }
-    val accessibilityEnabled = remember {
-        val enabled = Settings.Secure.getString(
-            context.contentResolver,
-            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
-        ) ?: ""
-        enabled.contains(context.packageName)
-    }
 
     LazyColumn(
         modifier = modifier,
@@ -451,22 +441,14 @@ private fun FileListContent(
                 onRemove = { viewModel.removeFile(file.uri) },
             )
         }
-
-        item(key = "settings") {
-            Spacer(Modifier.height(4.dp))
-            ImportSettingsCard(
-                autoConfirmEnabled = autoConfirm,
-                accessibilityServiceEnabled = accessibilityEnabled,
-                onAutoConfirmChange = {
-                    autoConfirm = it
-                    prefs.edit()
-                        .putBoolean(LocusAutomationService.KEY_AUTO_CONFIRM, it)
-                        .apply()
-                },
-                onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-            )
-        }
     }
+}
+
+private fun formatFileSize(bytes: Long?): String? = when {
+    bytes == null -> null
+    bytes >= 1_000_000 -> String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+    bytes >= 1_000 -> "${bytes / 1_000} KB"
+    else -> "$bytes B"
 }
 
 @Composable
@@ -523,7 +505,20 @@ private fun FileCard(
 
                 Spacer(Modifier.height(8.dp))
 
+                formatFileSize(file.sizeBytes)?.let { size ->
+                    Text(
+                        text = size,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textTertiary,
+                    )
+                }
+
                 when (val status = file.status) {
+                    FileStatus.Pending -> Text(
+                        "待解析",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.textTertiary,
+                    )
                     is FileStatus.Parsed -> Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -549,146 +544,3 @@ private fun FileCard(
     }
 }
 
-/** Collapsible import settings: auto-confirm switch + accessibility permission status row. */
-@Composable
-private fun ImportSettingsCard(
-    autoConfirmEnabled: Boolean,
-    accessibilityServiceEnabled: Boolean,
-    onAutoConfirmChange: (Boolean) -> Unit,
-    onOpenAccessibilitySettings: () -> Unit,
-) {
-    val colors = LocusTheme.colors
-    var expanded by remember { mutableStateOf(true) }
-    val arrowRotation by animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        label = "settings_arrow",
-    )
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.card,
-        border = BorderStroke(1.dp, colors.border),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Tune,
-                        contentDescription = null,
-                        tint = colors.textSecondary,
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
-                Text(
-                    text = "导入设置",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = colors.textPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = if (expanded) "收起导入设置" else "展开导入设置",
-                    tint = colors.textTertiary,
-                    modifier = Modifier.rotate(arrowRotation),
-                )
-            }
-
-            AnimatedVisibility(visible = expanded) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = colors.divider)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onAutoConfirmChange(!autoConfirmEnabled) }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "自动确认导入",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "开启后自动点击 Locus 的导入确认按钮，无需手动逐个确认",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colors.textSecondary,
-                            )
-                        }
-                        Switch(
-                            checked = autoConfirmEnabled,
-                            onCheckedChange = onAutoConfirmChange,
-                            colors = SwitchDefaults.colors(
-                                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                        )
-                    }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = colors.divider,
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(onClick = onOpenAccessibilitySettings)
-                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (accessibilityServiceEnabled) colors.successFg else colors.warningFg
-                                ),
-                        )
-                        Text(
-                            text = "无障碍服务权限",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = if (accessibilityServiceEnabled) colors.successBg else colors.warningBg,
-                        ) {
-                            Text(
-                                text = if (accessibilityServiceEnabled) "已开启" else "去开启",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (accessibilityServiceEnabled) colors.successFg else colors.warningFg,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}

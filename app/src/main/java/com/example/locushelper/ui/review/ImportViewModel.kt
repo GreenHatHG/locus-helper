@@ -40,20 +40,35 @@ class ImportViewModel @Inject constructor(
     ) {
         val hasParsedFiles: Boolean get() = files.any { it.status is GpxImportPreparer.FileStatus.Parsed }
         val okFileCount: Int get() = files.count { !it.isError && it.status != GpxImportPreparer.FileStatus.Empty }
+        val hasPendingFiles: Boolean get() = files.any { it.status is GpxImportPreparer.FileStatus.Pending }
     }
 
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    /** Selection stage only: list the files, do not read or parse them yet. */
     fun onFilesSelected(uris: List<Uri>) {
         val newUris = uris.filter { uri -> _state.value.files.none { it.uri == uri } }
         if (newUris.isEmpty()) return
+        // Fresh batch only: clearing here would also delete exports still referenced
+        // by already-parsed files when the user just adds more files.
+        if (_state.value.files.isEmpty()) preparer.clearStaleImports()
+        _state.update { it.copy(files = it.files + newUris.map(preparer::register)) }
+    }
+
+    /** Parses every registered-but-unparsed file, then rebuilds the classification. */
+    fun parsePendingFiles() {
+        val pending = _state.value.files
+            .filter { it.status is GpxImportPreparer.FileStatus.Pending }
+            .map { it.uri }
+        if (pending.isEmpty() || _state.value.preparing) return
         viewModelScope.launch {
-            preparer.clearStaleImports()
             _state.update { it.copy(preparing = true) }
-            for (uri in newUris) {
+            for (uri in pending) {
                 val prepared = preparer.prepare(uri)
-                _state.update { it.copy(files = it.files + prepared) }
+                _state.update { s ->
+                    s.copy(files = s.files.map { if (it.uri == uri) prepared else it })
+                }
             }
             val parsed = _state.value.files
                 .mapNotNull { (it.status as? GpxImportPreparer.FileStatus.Parsed)?.geoFile }

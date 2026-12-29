@@ -1,5 +1,7 @@
 package com.example.locushelper.ui.review
 
+import android.content.Context
+import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -39,6 +42,7 @@ import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.TrendingDown
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +53,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -74,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.locushelper.LocusAutomationService
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.stats.RouteStatsCalculator
 import com.example.locushelper.ui.automation.AutomationLauncher
@@ -102,6 +109,20 @@ fun ReviewScreen(
     var launchStatus by remember { mutableStateOf<String?>(null) }
     var renameTarget by remember { mutableStateOf<ReviewState.GroupUi?>(null) }
     var assignTarget by remember { mutableStateOf<GeoObject.Waypoint?>(null) }
+    var showA11yWarning by remember { mutableStateOf(false) }
+    val prefs = remember {
+        context.getSharedPreferences(LocusAutomationService.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    var autoConfirm by remember {
+        mutableStateOf(prefs.getBoolean(LocusAutomationService.KEY_AUTO_CONFIRM, false))
+    }
+    val accessibilityEnabled = remember {
+        val enabled = Settings.Secure.getString(
+            context.contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+        ) ?: ""
+        enabled.contains(context.packageName)
+    }
 
     LaunchedEffect(state.exported, state.exportErrors) {
         when {
@@ -178,7 +199,13 @@ fun ReviewScreen(
                     text = if (state.exporting) "正在导出…" else "确认分组并导入 Locus",
                     enabled = state.review.selectedGroups.isNotEmpty() &&
                         !state.exporting && state.hasParsedFiles,
-                    onClick = { viewModel.confirmSelection(File(context.cacheDir, "groups")) },
+                    onClick = {
+                        if (accessibilityEnabled) {
+                            viewModel.confirmSelection(File(context.cacheDir, "groups"))
+                        } else {
+                            showA11yWarning = true
+                        }
+                    },
                     leadingIcon = Icons.Rounded.IosShare,
                 )
             }
@@ -195,6 +222,20 @@ fun ReviewScreen(
                 ExportTargetCard(
                     folderName = state.parentFolder,
                     onFolderNameChange = viewModel::setParentFolder,
+                )
+            }
+
+            item(key = "import_settings") {
+                ImportSettingsCard(
+                    autoConfirmEnabled = autoConfirm,
+                    accessibilityServiceEnabled = accessibilityEnabled,
+                    onAutoConfirmChange = {
+                        autoConfirm = it
+                        prefs.edit()
+                            .putBoolean(LocusAutomationService.KEY_AUTO_CONFIRM, it)
+                            .apply()
+                    },
+                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                 )
             }
 
@@ -258,6 +299,176 @@ fun ReviewScreen(
             onDismiss = { assignTarget = null },
             onConfirm = { viewModel.assignPoint(it, wp); assignTarget = null },
         )
+    }
+
+    if (showA11yWarning) {
+        AlertDialog(
+            onDismissRequest = { showA11yWarning = false },
+            title = { Text("无障碍服务未开启") },
+            text = {
+                Text("自动导入需要无障碍权限来创建 Locus 文件夹并选择目标位置。是否前往开启？")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showA11yWarning = false
+                    onOpenAccessibilitySettings()
+                }) { Text("去开启") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showA11yWarning = false }) { Text("取消") }
+            },
+        )
+    }
+}
+
+/** Collapsible import settings: auto-confirm switch + accessibility permission status row. */
+@Composable
+private fun ImportSettingsCard(
+    autoConfirmEnabled: Boolean,
+    accessibilityServiceEnabled: Boolean,
+    onAutoConfirmChange: (Boolean) -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+) {
+    val colors = LocusTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "settings_arrow",
+    )
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Tune,
+                        contentDescription = null,
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "导入设置",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colors.textPrimary,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (accessibilityServiceEnabled) "无障碍服务已开启" else "无障碍服务未开启",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (accessibilityServiceEnabled) colors.successFg else colors.warningFg,
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "收起导入设置" else "展开导入设置",
+                    tint = colors.textTertiary,
+                    modifier = Modifier.rotate(arrowRotation),
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(color = colors.divider)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onAutoConfirmChange(!autoConfirmEnabled) }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "自动确认导入",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "开启后自动点击 Locus 的导入确认按钮，无需手动逐个确认",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = autoConfirmEnabled,
+                            onCheckedChange = onAutoConfirmChange,
+                            colors = SwitchDefaults.colors(
+                                checkedTrackColor = MaterialTheme.colorScheme.primary,
+                                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = colors.divider,
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenAccessibilitySettings)
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (accessibilityServiceEnabled) colors.successFg else colors.warningFg
+                                ),
+                        )
+                        Text(
+                            text = "无障碍服务权限",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textPrimary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (accessibilityServiceEnabled) colors.successBg else colors.warningBg,
+                        ) {
+                            Text(
+                                text = if (accessibilityServiceEnabled) "已开启" else "去开启",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (accessibilityServiceEnabled) colors.successFg else colors.warningFg,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = colors.textTertiary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
