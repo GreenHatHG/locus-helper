@@ -440,7 +440,7 @@ private fun FileListContent(
                     modifier = Modifier.padding(vertical = 8.dp),
                 ) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                    Text("正在解析第 ${state.files.size + 1} 个文件…")
+                    Text("正在解析文件…")
                 }
             }
         }

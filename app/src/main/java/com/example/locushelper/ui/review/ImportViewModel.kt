@@ -46,13 +46,12 @@ class ImportViewModel @Inject constructor(
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     fun onFilesSelected(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+        val newUris = uris.filter { uri -> _state.value.files.none { it.uri == uri } }
+        if (newUris.isEmpty()) return
         viewModelScope.launch {
             preparer.clearStaleImports()
-            _state.update {
-                UiState(preparing = true)
-            }
-            for (uri in uris) {
+            _state.update { it.copy(preparing = true) }
+            for (uri in newUris) {
                 val prepared = preparer.prepare(uri)
                 _state.update { it.copy(files = it.files + prepared) }
             }
