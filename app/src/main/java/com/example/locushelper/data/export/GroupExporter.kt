@@ -17,14 +17,14 @@ import javax.inject.Inject
  *     ├── <路线名>.gpx       ← ALL lines of the group in one multi-trk file
  *     │                        (single line keeps its own name; several lines are
  *     │                         renamed <路线名>-1, <路线名>-2 … inside the file)
- *     └── <路线名> (2).gpx   ← every waypoint of the group in one file
+ *     └── 路点/               ← fixed-name points subfolder (user-set, round 5)
+ *         └── <路线名> (n).gpx ← every waypoint of the group in one file
  * ```
  *
- * Track and points files sit side by side in the route folder; the points file name
- * collides with the track file and gets the " (n)" suffix. One GPX per group keeps
- * the Locus import count at two dialogs per group instead of one per line. Every
- * output file is re-parsed as a self-check (§8): a file whose object count does not
- * survive the round trip is reported as an error instead of being passed on silently.
+ * One GPX per group keeps the Locus import count at two dialogs per group instead
+ * of one per line. Every output file is re-parsed as a self-check (§8): a file whose
+ * object count does not survive the round trip is reported as an error instead of
+ * being passed on silently.
  */
 class GroupExporter @Inject constructor() {
 
@@ -89,7 +89,7 @@ class GroupExporter @Inject constructor() {
                 write(listOf(parent, routeName), routeName, listOf(merged))
             }
             if (group.points.isNotEmpty()) {
-                write(listOf(parent, routeName), routeName, group.points)
+                write(listOf(parent, routeName, POINTS_DIR), routeName, group.points)
             }
         }
         return ExportResult(files = files, entries = entries, errors = errors)
@@ -123,6 +123,8 @@ class GroupExporter @Inject constructor() {
     private companion object {
         // Placeholder until the UI gains a parent-folder input (§5 自定义父文件夹名称).
         const val DEFAULT_PARENT_FOLDER = "南宁红房子"
+        // Fixed name chosen by the user (2026-12-29 round 5); not derived from the route.
+        const val POINTS_DIR = "路点"
         val ILLEGAL = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
     }
 }

@@ -56,9 +56,9 @@ class GroupExporterTest {
             listOf("南宁红房子", "2025-12-18 0731南宁红房子"),
             byPath["2025-12-18 0731南宁红房子.gpx"],
         )
-        // Points file sits next to the track file; name collision gets the (n) suffix.
+        // Points file sits in the fixed-name 路点 subfolder under the route folder.
         assertEquals(
-            listOf("南宁红房子", "2025-12-18 0731南宁红房子"),
+            listOf("南宁红房子", "2025-12-18 0731南宁红房子", "路点"),
             byPath["2025-12-18 0731南宁红房子 (2).gpx"],
         )
         val merged = File(outDir, "2025-12-18 0731南宁红房子.gpx")
@@ -86,7 +86,7 @@ class GroupExporterTest {
         assertTrue(result.errors.isEmpty())
         val byPath = result.entries.associate { it.file.name to it.targetFolderPath }
         assertEquals(listOf("南宁红房子", "轨迹01"), byPath["轨迹01.gpx"])
-        assertEquals(listOf("南宁红房子", "轨迹01"), byPath["轨迹01 (2).gpx"])
+        assertEquals(listOf("南宁红房子", "轨迹01", "路点"), byPath["轨迹01 (2).gpx"])
         val trk = File(outDir, "轨迹01.gpx").reader().use { GpxParser("t").parse(it) }
         assertEquals(2, (trk.objects[0] as GeoObject.Track).segments.size)
         assertEquals("轨迹01", trk.objects[0].name)
@@ -116,9 +116,9 @@ class GroupExporterTest {
         assertEquals(listOf("南宁红房子", "轨迹01"), byPath["轨迹01.gpx"])
         assertEquals(listOf("南宁红房子", "轨迹02"), byPath["轨迹02.gpx"])
         val pointEntry = result.entries.first { it.file.name == "轨迹02 (2).gpx" }
-        assertEquals(listOf("南宁红房子", "轨迹02"), pointEntry.targetFolderPath)
-        // Waypoint-only group also lands in <父文件夹>/<路线名>.
-        assertEquals(listOf("南宁红房子", "b"), byPath["b.gpx"])
+        assertEquals(listOf("南宁红房子", "轨迹02", "路点"), pointEntry.targetFolderPath)
+        // Waypoint-only group also lands in <父文件夹>/<路线名>/路点.
+        assertEquals(listOf("南宁红房子", "b", "路点"), byPath["b.gpx"])
     }
 
     @Test
@@ -130,7 +130,7 @@ class GroupExporterTest {
         assertTrue(result.errors.isEmpty())
         val byPath = result.entries.associate { it.file.name to it.targetFolderPath }
         assertEquals(listOf("自定义", "轨迹01"), byPath["轨迹01.gpx"])
-        assertEquals(listOf("自定义", "轨迹01"), byPath["轨迹01 (2).gpx"])
+        assertEquals(listOf("自定义", "轨迹01", "路点"), byPath["轨迹01 (2).gpx"])
     }
 
     @Test
