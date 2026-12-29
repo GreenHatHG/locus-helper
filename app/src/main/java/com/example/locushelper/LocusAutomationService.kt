@@ -21,7 +21,8 @@ class LocusAutomationService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private var parentFolder = "Locus Helper"
     /** Full folder path (Library root → leaf) of the file being imported, e.g.
-     *  [路线名, 轨迹文件] or [路线名, 路线名]; multi-level targets are walked level by level. */
+     *  [路线名] (tracks) or [路线名, 路线名] (points); multi-level targets are walked
+     *  level by level. */
     private var targetPath = listOf("Locus Helper", "LocusHelperTest")
     /** One target path per file; falls back to repeating the last entry. */
     private var targetFolders = listOf<List<String>>()
@@ -29,6 +30,11 @@ class LocusAutomationService : AccessibilityService() {
     private var gpxIndex = 0
     private var gpxPath = ""
     private var waitingImportSince = 0L
+    private var manualConfirmSince = 0L
+    private var lastPickerRowSig = ""
+    private var lastPickerRowAt = 0L
+    /** Leaf row we just clicked in the import picker; see driveBrowserToward. */
+    private var pendingLeafName = ""
     private var state = State.START
     private var configured = false
     private var startedAt = 0L
@@ -38,6 +44,7 @@ class LocusAutomationService : AccessibilityService() {
     private var lastPickDebugAt = 0L
     private var pickTargetSince = 0L
     private var pickRecovers = 0
+    private var pickMissRetries = 0
     private var startStallSince = 0L
     private var startRecovers = 0
     private var lastToast = ""
@@ -49,7 +56,11 @@ class LocusAutomationService : AccessibilityService() {
     private var cachedLocusPkg: String? = null
 
     private var createName = ""
-    /** creation bookkeeping key: full path, so equal leaf names (轨迹文件) under
+    /** Remaining distinct target folder paths (after the first) that LIB_PREP must
+     *  create at task start; later files' folders would otherwise be missing when
+     *  the picker looks for them. */
+    private var createQueue: MutableList<List<String>> = mutableListOf()
+    /** creation bookkeeping key: full path, so equal leaf names under
      *  different route folders do not collide. */
     private var createKey = ""
     private var createParentGoal: List<String> = emptyList()
@@ -64,17 +75,18 @@ class LocusAutomationService : AccessibilityService() {
     private var libRowsSig = ""
     private var lastScrollAt = 0L
     private val createdNames = mutableSetOf<String>()
-    private var verifyRetries = 0
     private var submittedAt = 0L
     private var confirmClickedAt = 0L
+    private var importDialogSince = 0L
     private var newFolderClickedAt = 0L
+    private var startRelaunched = false
     private var exitStage = 0
     private var libMissCount = 0
     private var libMissKey = ""
     private val createdAtMs = mutableMapOf<String, Long>()
 
     private enum class State {
-        START, LIB_PREP, LIB_CREATE, LIB_AFTER_CREATE, PICK_TARGET, VERIFY_TARGET, WAIT_IMPORT, DONE
+        START, LIB_PREP, LIB_CREATE, LIB_AFTER_CREATE, PICK_TARGET, WAIT_IMPORT, DONE
     }
 
     private enum class CreatePhase { OPEN_FORM, CLICK_NEW_FOLDER, OPEN_PARENT_PICKER, PICK_PARENT, WAIT_PARENT_FIELD, SET_NAME, SUBMIT }
@@ -148,6 +160,12 @@ class LocusAutomationService : AccessibilityService() {
                 val target = clickTarget(node) ?: continue
                 val b = target.boundsInScreen()
                 if (!target.isVisibleToUser || b.width() < frame.width() * 0.75f || b.top < topBarBottom) continue
+                // A crumb chip sits ENTIRELY inside the up button's row; long folder
+                // names make it wide enough to pass the row-width cut above. Folder
+                // rows start right below the strip (observed gap: 7px) and extend
+                // beyond it, so only fully-contained nodes are dropped.
+                val band = crumbBand
+                if (band != null && b.top >= band.first - 4 && b.bottom <= band.second + 4) continue
                 if (b.height() > frame.height() * 0.35f || b.bottom <= topBarBottom) continue
                 val key = b.toShortString()
                 if (seen.add(key)) out += target to text
@@ -155,18 +173,32 @@ class LocusAutomationService : AccessibilityService() {
             out.sortedBy { it.first.boundsInScreen().top }
         }
 
+        // Up button of the crumb strip; its row defines the crumb band. Long folder
+        // names make crumb chips wider than the 75% row-width cut (928px on a 1080px
+        // screen for a ~20-char CJK name), so chips are classified by sharing the
+        // up button's row, NOT by width — otherwise inside such a folder the chip is
+        // misread as a folder row, crumbs come out empty and navigation loops forever.
+        private val crumbUp: AccessibilityNodeInfo? by lazy {
+            filter { node ->
+                val b = node.boundsInScreen()
+                node.isClickable && node.isVisibleToUser && !b.isEmpty &&
+                    b.top >= topBarBottom && b.top < topBarBottom + (frame.height() * 0.16f) &&
+                    b.left < frame.left + frame.width() * 0.18f && b.width() < frame.width() * 0.25f
+            }.minByOrNull { it.boundsInScreen().left }
+        }
+
+        private val crumbBand: Pair<Int, Int>? by lazy {
+            crumbUp?.boundsInScreen()?.let { it.top to it.bottom }
+        }
+
         private val crumbChips: List<Pair<AccessibilityNodeInfo, String>> by lazy {
-            val firstRowTop = folderRows.minOfOrNull { it.first.boundsInScreen().top } ?: Int.MAX_VALUE
-            val bandBottom = minOf(firstRowTop, topBarBottom + (frame.height() * 0.16f).toInt())
+            val band = crumbBand ?: return@lazy emptyList()
             val seen = mutableSetOf<String>()
             filter { node ->
                 val text = node.text?.toString()?.trim()
-                !text.isNullOrEmpty() && run {
-                    val b = node.boundsInScreen()
-                    val tb = clickTarget(node)?.boundsInScreen()
-                    b.top >= topBarBottom && b.top < bandBottom &&
-                        tb != null && tb.width() < frame.width() * 0.75f
-                }
+                if (text.isNullOrEmpty()) return@filter false
+                val b = node.boundsInScreen()
+                b.top >= band.first - 12 && b.bottom <= band.second + 12
             }.mapNotNull { node ->
                 val t = node.text.toString().trim()
                 val c = clickTarget(node) ?: return@mapNotNull null
@@ -176,10 +208,6 @@ class LocusAutomationService : AccessibilityService() {
         }
 
         val crumbs: List<String> by lazy { crumbChips.map { it.second } }
-
-        val crumbFirstChipLeft: Int by lazy {
-            crumbChips.firstOrNull()?.first?.boundsInScreen()?.left ?: Int.MAX_VALUE
-        }
 
         val isPicker: Boolean by lazy { hasTopTitle(PICKER_TITLES) && findBottomLabel(SELECT_LABELS) != null }
         val isImportDialog: Boolean by lazy {
@@ -253,16 +281,7 @@ class LocusAutomationService : AccessibilityService() {
             return false
         }
 
-        fun upButton(): AccessibilityNodeInfo? {
-            val chipBottom = topBarBottom + (frame.height() * 0.16f).toInt()
-            return filter { node ->
-                val b = node.boundsInScreen()
-                node.isClickable && node.isVisibleToUser && !b.isEmpty &&
-                    b.top >= topBarBottom && b.top < chipBottom &&
-                    b.left < frame.left + frame.width() * 0.18f && b.width() < frame.width() * 0.25f &&
-                    b.right <= crumbFirstChipLeft + 8
-            }.minByOrNull { it.boundsInScreen().left }
-        }
+        fun upButton(): AccessibilityNodeInfo? = crumbUp
 
         fun folderRow(name: String): AccessibilityNodeInfo? = folderRows.firstOrNull { it.second == name }?.first
     }
@@ -332,9 +351,16 @@ class LocusAutomationService : AccessibilityService() {
         val legacy = prefs.getString(EXTRA_ROUTE_FOLDER, null)?.takeIf { it.isNotBlank() } ?: "LocusHelperTest"
         targetPath = targetFolders.firstOrNull()
             ?: if (legacy.contains('/')) legacy.split('/') else listOf(parentFolder, legacy)
+        createQueue = targetFolders
+            .distinctBy { it.joinToString("/") }
+            .drop(1)
+            .toMutableList()
         gpxIndex = 0
         gpxPath = gpxPaths.firstOrNull().orEmpty()
         waitingImportSince = 0L
+        manualConfirmSince = 0L
+        lastPickerRowSig = ""
+        pendingLeafName = ""
         prefs.edit().putBoolean(KEY_PENDING, false).apply()
         state = State.START
         announcedState = null
@@ -349,11 +375,13 @@ class LocusAutomationService : AccessibilityService() {
         lastScrollAt = 0L
         createdNames.clear()
         createdAtMs.clear()
-        verifyRetries = 0
         pickRecovers = 0
+        pickMissRetries = 0
         startRecovers = 0
+        startRelaunched = false
         startStallSince = 0L
         confirmClickedAt = 0L
+        importDialogSince = 0L
         createPhase = CreatePhase.OPEN_FORM
         libMissCount = 0
         libMissKey = ""
@@ -406,7 +434,6 @@ class LocusAutomationService : AccessibilityService() {
         when (state) {
             State.START -> stepStart(ui)
             State.PICK_TARGET -> stepPickTarget(ui)
-            State.VERIFY_TARGET -> stepVerifyTarget(ui)
             State.WAIT_IMPORT -> stepWaitImport(ui)
             State.LIB_PREP -> stepLibPrep(ui)
             State.LIB_CREATE -> stepLibCreate(ui)
@@ -416,22 +443,22 @@ class LocusAutomationService : AccessibilityService() {
     }
 
     private fun stepStart(ui: UiSnapshot) {
-        if (ui.isPicker || ui.isImportDialog) {
-            // Leftover dialog from a previous run; get back to a clean map first.
-            pressBack("dismiss leftover dialog at start")
-            return
-        }
-        if (activeActivity.contains("StartScreen") || (ui.hasLabel(START_LABELS) && !hasMapBottomBar(ui))) {
-            if (canActNow(1500) && !clickMatchingText(ui, START_LABELS)) {
-                // StartScreen CTA fallback: largest clickable button in the lower half of the screen.
-                val btn = ui.filter { it.isClickable && it.isVisibleToUser && !it.boundsInScreen().isEmpty }
-                    .filter { it.boundsInScreen().centerY() > ui.frame.top + ui.frame.height() * 0.5f &&
-                        it.boundsInScreen().width() < ui.frame.width() * 0.95f }
-                    .maxByOrNull { val b = it.boundsInScreen(); b.width() * b.height() }
-                if (btn != null) clickNodeOrParent(btn)
+        // Back-pressing through leftover dialogs and stale screens is slow and
+        // unreliable; CLEAR_TASK kills the whole task (dialogs included) and
+        // Locus restarts deterministically on its start screen.
+        if (!startRelaunched) {
+            startRelaunched = true
+            Log.d(TAG, "START: fresh relaunch of Locus (CLEAR_TASK)")
+            locusPackage().let { p ->
+                packageManager.getLaunchIntentForPackage(p)?.let {
+                    startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                }
             }
+            startedAt = SystemClock.elapsedRealtime()
             return
         }
+        // First-run start screen (test environments only) is a test-script pre-step,
+        // not handled here; production Locus opens the map directly.
         if (ui.isLibraryScreen || (activeActivity.contains("MyLibrary") && !ui.isForm)) {
             state = State.LIB_PREP
             return
@@ -462,21 +489,47 @@ class LocusAutomationService : AccessibilityService() {
                 when (val action = driveBrowserToward(ui, goal)) {
                     is BrowserAction.Arrived -> {
                         if (clickBottom(ui, SELECT_LABELS)) {
-                            confirmClickedAt = SystemClock.elapsedRealtime()
-                            state = State.VERIFY_TARGET
+                            // No auto-verification of the dialog field: the user
+                            // checks the target folder at the native confirm step.
+                            notifyUser(
+                                "File ${gpxIndex + 1}/${gpxPaths.size} ready. Confirm the import in Locus."
+                            )
+                            startedAt = SystemClock.elapsedRealtime()
+                            waitingImportSince = 0L
+                            state = State.WAIT_IMPORT
                         }
                     }
                     is BrowserAction.Missing -> {
-                        // Folder not visible in picker; let My Library ensure it once, then retry import.
-                        fail("在导入选择器中找不到文件夹：${action.name}")
+                        // The picker list can fail to expose any node for seconds (render
+                        // lag); one retry of the import intent usually fixes it. Second
+                        // consecutive miss is a real missing folder.
+                        if (pickMissRetries < 1) {
+                            pickMissRetries++
+                            Log.d(TAG, "picker missing '${action.name}', retry import (attempt $pickMissRetries)")
+                            pressBack("PICK_TARGET: picker missing ${action.name}, retry")
+                            beginImport()
+                        } else {
+                            fail("在导入选择器中找不到文件夹：${action.name}")
+                        }
                     }
                     is BrowserAction.Waiting -> Unit
                 }
             }
             ui.isImportDialog -> {
+                // The dialog animates in; tapping the folder field mid-animation can
+                // hit whatever replaces it (observed: dialog dismissed, Locus fell
+                // back to its start screen). Wait for the field to hold still first.
                 val fields = ui.editFields
-                if (fields.size == 1 && canActNow(CLICK_COOLDOWN_MS)) {
-                    if (clickField(fields[0])) throttleClick()
+                if (fields.size == 1) {
+                    if (importDialogSince == 0L) {
+                        importDialogSince = SystemClock.elapsedRealtime()
+                    } else if (canActNow(CLICK_COOLDOWN_MS) &&
+                        SystemClock.elapsedRealtime() - importDialogSince >= 1200
+                    ) {
+                        if (clickField(fields[0])) throttleClick()
+                    }
+                } else {
+                    importDialogSince = 0L
                 }
             }
             else -> {
@@ -492,7 +545,12 @@ class LocusAutomationService : AccessibilityService() {
                 // folder-picker window never opens. Dismiss it and re-send the import intent
                 // instead of idling until the per-file timeout.
                 if (pickTargetSince == 0L) pickTargetSince = now
-                if (now - pickTargetSince > 10_000 && pickRecovers < 2) {
+                // The import/picker window itself (obfuscated class, e.g. w5.q) can be slow
+                // to expose its nodes; BACK here would cancel a perfectly good dialog.
+                // Only recover while a known screen (map / My Library) is in the foreground.
+                val onKnownScreen = activeActivity.contains("MainActivity") ||
+                    activeActivity.contains("MyLibrary")
+                if (now - pickTargetSince > 10_000 && pickRecovers < 2 && onKnownScreen) {
                     pickRecovers++
                     pickTargetSince = now
                     pressBack("PICK_TARGET: no picker/import dialog, recover attempt $pickRecovers")
@@ -518,10 +576,22 @@ class LocusAutomationService : AccessibilityService() {
                     waitingImportSince = 0L
                 }
             } else {
+                // Manual confirmation must not race the per-file 120s budget — the
+                // user may be away or reading the dialog. Cap the wait generously
+                // instead so a dead service cannot linger forever.
                 waitingImportSince = 0L
+                val now = SystemClock.elapsedRealtime()
+                if (manualConfirmSince == 0L) {
+                    manualConfirmSince = now
+                } else if (now - manualConfirmSince > MANUAL_CONFIRM_TIMEOUT_MS) {
+                    fail("等待手动导入确认超时（文件 ${gpxIndex + 1}/${gpxPaths.size}）")
+                    return
+                }
+                startedAt = now
             }
             return
         }
+        manualConfirmSince = 0L
         val now = SystemClock.elapsedRealtime()
         if (waitingImportSince == 0L) {
             waitingImportSince = now
@@ -537,52 +607,14 @@ class LocusAutomationService : AccessibilityService() {
         }
         gpxPath = gpxPaths[gpxIndex]
         pickRecovers = 0
+        pickMissRetries = 0
         announce("Importing file ${gpxIndex + 1}/${gpxPaths.size}")
         waitingImportSince = 0L
-        val previousPath = targetPath
         targetPath = targetFolders.getOrElse(gpxIndex) { targetFolders.lastOrNull() ?: targetPath }
-        // A different target path means we may be sitting inside the previous
-        // group's folder; LIB_PREP rolls up, creates/selects each missing level,
-        // then sends the import intent itself. Same path: send the import intent
-        // now and let the picker work from the current crumbs.
-        if (targetPath != previousPath) {
-            state = State.LIB_PREP
-        } else {
-            beginImport()
-            state = State.PICK_TARGET
-        }
-    }
-
-    private fun stepVerifyTarget(ui: UiSnapshot) {
-        when {
-            ui.isImportDialog -> {
-                val actual = ui.editFields.firstOrNull()?.text?.toString()?.trim()
-                if (actual == targetPath.last()) {
-                    notifyUser(
-                        "File ${gpxIndex + 1}/${gpxPaths.size} ready. Confirm the import in Locus."
-                    )
-                    waitingImportSince = 0L
-                    // The 120s budget covers one file; user-paced native confirmation
-                    // must not eat into the next file's share.
-                    startedAt = SystemClock.elapsedRealtime()
-                    state = State.WAIT_IMPORT
-                } else {
-                    verifyRetries++
-                    if (verifyRetries > 3) {
-                        fail("目标文件夹校验失败：期望 ${targetPath.joinToString("/")}，实际 $actual")
-                    } else {
-                        state = State.PICK_TARGET
-                    }
-                }
-            }
-            ui.isPicker -> {
-                if (SystemClock.elapsedRealtime() - confirmClickedAt > 2500) {
-                    confirmClickedAt = SystemClock.elapsedRealtime()
-                    clickBottom(ui, SELECT_LABELS)
-                }
-            }
-            else -> Unit
-        }
+        // Every target folder path was created up front by LIB_PREP; the picker
+        // only navigates (crumb up, then down) to the next target here.
+        beginImport()
+        state = State.PICK_TARGET
     }
 
     private fun pressBack(reason: String) {
@@ -615,9 +647,11 @@ class LocusAutomationService : AccessibilityService() {
         }
         val targetName = targetPath.getOrNull(crumbs.size)
         if (targetName == null) {
-            // Every level exists; the import picker navigates to the leaf itself.
-            beginImport()
-            state = State.PICK_TARGET
+            // Every level of this path exists; move on to the next not-yet-created
+            // path (the crumb check above rolls the list back up toward it), and
+            // start importing only once all target folders exist.
+            if (advanceTargetFolder()) return
+            beginFirstImport()
             return
         }
         val isLeaf = crumbs.size == targetPath.size - 1
@@ -629,8 +663,12 @@ class LocusAutomationService : AccessibilityService() {
             libScrollPhase = 0
             libRowsSig = ""
             if (isLeaf) {
-                beginImport()
-                state = State.PICK_TARGET
+                // Leaf visible = this path exists (the picker navigates into it
+                // itself). Still must drain the queue first: a single-level first
+                // target would otherwise skip the remaining folders (observed: the
+                // points folder was never created and file 2 failed in the picker).
+                if (advanceTargetFolder()) return
+                beginFirstImport()
             } else if (clickNodeOrParent(row)) {
                 throttleClick()
             }
@@ -643,7 +681,13 @@ class LocusAutomationService : AccessibilityService() {
             libMissCount = 0
         }
         libMissCount++
-        if (libMissCount < 6 && libScrolls == 0) return
+        // ~3s of stable absence: My Library may still be rendering after a cold
+        // start, and a premature create makes a same-name duplicate in Locus.
+        if (libMissCount < 15 && libScrolls == 0) return
+        if (libMissCount == 15 || libMissCount % 10 == 0) {
+            Log.d(TAG, "'$targetName' still missing at crumbs=$crumbs, " +
+                "rows=${ui.folderRows.map { it.second }}")
+        }
         // The row may sit below the fold; page through the list before creating a duplicate.
         if (tryScrollForMissing(ui, targetName)) return
         val createKey = (crumbs + targetName).joinToString("/")
@@ -654,6 +698,31 @@ class LocusAutomationService : AccessibilityService() {
             return
         }
         startCreate(targetName, crumbs)
+    }
+
+    /** Queue drained: start the first import. LIB_PREP leaves targetPath at the
+     *  last CREATED path; the first file must be looked up against the original
+     *  per-file mapping, else the track file lands in the points folder
+     *  (observed 12-29 10:57: both files imported into 路线名/路线名). */
+    private fun beginFirstImport() {
+        targetPath = targetFolders.getOrElse(gpxIndex) { targetFolders.firstOrNull() ?: targetPath }
+        beginImport()
+        state = State.PICK_TARGET
+    }
+
+    /** The current target path exists. Move on to the next not-yet-created path
+     *  from the queue; false when every target folder exists and importing may
+     *  start. Both LIB_PREP completion points (path fully walked, or leaf row
+     *  visible) must drain the queue here. */
+    private fun advanceTargetFolder(): Boolean {
+        val next = createQueue.removeFirstOrNull() ?: return false
+        targetPath = next
+        libScrolls = 0
+        libScrollPhase = 0
+        libRowsSig = ""
+        libMissCount = 0
+        libMissKey = ""
+        return true
     }
 
     private fun startCreate(name: String, parentGoal: List<String>) {
@@ -856,7 +925,21 @@ class LocusAutomationService : AccessibilityService() {
     private fun driveBrowserToward(ui: UiSnapshot, goal: List<String>): BrowserAction {
         if (!canActNow(CLICK_COOLDOWN_MS)) return BrowserAction.Waiting
         val crumbs = ui.crumbs
-        if (crumbs == goal) return BrowserAction.Arrived
+        if (crumbs == goal) {
+            pendingLeafName = ""
+            return BrowserAction.Arrived
+        }
+        // Long folder names overflow the crumb strip: only the LAST chip stays
+        // visible (observed: two 22-char CJK chips never fit 1080px), so crumbs
+        // never reach a two-level goal. After we clicked the leaf row, the row
+        // disappearing from the list means the click navigated into it — arrived,
+        // no crumbs needed. Row still there = click did not land; fall through to
+        // the debounced re-click below.
+        if (pendingLeafName.isNotEmpty()) {
+            val arrived = ui.folderRow(pendingLeafName) == null
+            pendingLeafName = ""
+            if (arrived) return BrowserAction.Arrived
+        }
 
         val isPrefix = crumbs.size < goal.size && goal.take(crumbs.size) == crumbs
         if (!isPrefix) {
@@ -867,7 +950,18 @@ class LocusAutomationService : AccessibilityService() {
         val row = ui.folderRow(nextName)
         if (row != null) {
             missingScrolls = 0
-            if (clickNodeOrParent(row)) throttleClick()
+            // The list lags one render behind the click; re-clicking the same row
+            // mid-refresh can land on whatever replaced it.
+            val sig = row.boundsInScreen().toShortString()
+            if (sig == lastPickerRowSig && SystemClock.elapsedRealtime() - lastPickerRowAt < 2500) {
+                return BrowserAction.Waiting
+            }
+            if (clickNodeOrParent(row)) {
+                lastPickerRowSig = sig
+                lastPickerRowAt = SystemClock.elapsedRealtime()
+                if (nextName == goal.last()) pendingLeafName = nextName
+                throttleClick()
+            }
             return BrowserAction.Waiting
         }
         val sig = "pick|$crumbs|$nextName"
@@ -876,8 +970,16 @@ class LocusAutomationService : AccessibilityService() {
             missingScrolls = 0
         }
         missingScrolls++
+        if (missingScrolls % 10 == 0) {
+            Log.d(TAG, "picker '$nextName' not visible: crumbs=$crumbs " +
+                "rows=${ui.folderRows.map { it.second }} scrollable=${ui.filter { it.isScrollable }.size}")
+        }
         if (missingScrolls < 4) return BrowserAction.Waiting
-        if (ui.filter { it.isScrollable }.isEmpty()) return BrowserAction.Missing(nextName)
+        // The picker list can take seconds to render its first rows after the dialog
+        // opens; no scrollable node yet is render lag, not a missing folder.
+        if (ui.filter { it.isScrollable }.isEmpty()) {
+            return if (missingScrolls < 25) BrowserAction.Waiting else BrowserAction.Missing(nextName)
+        }
         // Picker lists scroll too; page through before declaring the folder missing.
         if (missingScrolls < 12 && scrollListDown(ui)) return BrowserAction.Waiting
         return BrowserAction.Missing(nextName)
@@ -1035,7 +1137,6 @@ class LocusAutomationService : AccessibilityService() {
             when (state) {
                 State.START -> "正在启动导入"
                 State.PICK_TARGET -> "正在选择目标文件夹：${targetPath.joinToString("/")}"
-                State.VERIFY_TARGET -> "正在核对目标文件夹"
                 State.LIB_PREP -> "正在检查库文件夹"
                 State.LIB_CREATE -> "正在创建文件夹：$createName"
                 State.LIB_AFTER_CREATE -> "文件夹已提交，返回列表"
@@ -1123,6 +1224,10 @@ class LocusAutomationService : AccessibilityService() {
 
         private const val TAG = "LocusAutomation"
         private const val TIMEOUT_MS = 120_000L
+
+        /** Manual import confirmation ceiling; the 120s per-file budget does not run
+         *  while the user is deciding (AGENTS.md keeps the native confirm step). */
+        private const val MANUAL_CONFIRM_TIMEOUT_MS = 600_000L
         private const val CLICK_COOLDOWN_MS = 750L
         private const val MAX_LIST_SCROLLS = 8
 
@@ -1138,7 +1243,6 @@ class LocusAutomationService : AccessibilityService() {
         private val NAME_LABELS = listOf("图标和名称", "Icon and name", "Icon & name")
         private val CLOUD_TIP_LABELS = listOf("好的，知道了", "Got it")
         private val ROOT_FOLDER_LABELS = listOf("根文件夹", "Root folder")
-        private val START_LABELS = listOf("开始", "Start", "Get started")
         private val PICKER_TITLES = listOf("选择文件夹", "Select folder", "Choose folder", "Choose Folder")
         private val FORM_TITLES = listOf("添加新文件夹", "New folder", "Add new folder", "Create folder")
         private val BROWSER_TITLES = PICKER_TITLES + LIBRARY_LABELS
