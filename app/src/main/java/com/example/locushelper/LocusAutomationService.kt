@@ -13,6 +13,8 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.locushelper.ui.overlay.ImportProgressOverlay
+import com.example.locushelper.ui.overlay.OverlayProgressStatus
 import locus.api.android.utils.LocusUtils
 import java.util.IdentityHashMap
 
@@ -37,8 +39,6 @@ class LocusAutomationService : AccessibilityService() {
     private var state = State.START
     private var configured = false
     private var startedAt = 0L
-    /** Per-file elapsed clock for the progress pill; ticks only when the file changes. */
-    private var fileStartedAt = 0L
     private var lastProgressRefreshAt = 0L
     private var lastTickAt = 0L
     private var lastClickAt = 0L
@@ -54,7 +54,7 @@ class LocusAutomationService : AccessibilityService() {
     private var activeActivity = ""
     private var tickScheduled = false
     private var cachedLocusPkg: String? = null
-    private var progressOverlay: LocusProgressOverlay? = null
+    private var progressOverlay: ImportProgressOverlay? = null
 
     private var createName = ""
     /** Remaining distinct target folder paths (after the first) that LIB_PREP must
@@ -89,6 +89,8 @@ class LocusAutomationService : AccessibilityService() {
     private var exitStage = 0
     private var libMissCount = 0
     private var libMissKey = ""
+    /** Crumb depth of the level stepLibPrep is currently verifying; feeds the pill. */
+    private var libPrepLevel = 0
     private val createdAtMs = mutableMapOf<String, Long>()
 
     private enum class State {
@@ -388,7 +390,6 @@ class LocusAutomationService : AccessibilityService() {
         state = State.START
         announcedState = null
         startedAt = SystemClock.elapsedRealtime()
-        fileStartedAt = startedAt
         lastProgressRefreshAt = 0L
         lastClickAt = 0L
         lastSetTextAt = 0L
@@ -412,6 +413,7 @@ class LocusAutomationService : AccessibilityService() {
         createPhase = CreatePhase.OPEN_FORM
         libMissCount = 0
         libMissKey = ""
+        libPrepLevel = 0
         configured = true
         newFolderClickedAt = 0L
         scheduleTick(200)
@@ -624,13 +626,12 @@ class LocusAutomationService : AccessibilityService() {
         if (now - waitingImportSince < 3000) return
         gpxIndex++
         if (gpxIndex >= gpxPaths.size) {
-            progressOverlay?.finish("完成：${gpxPaths.size} 个文件已交给 Locus", success = true)
+            progressOverlay?.finish(success = true, message = "${gpxPaths.size} 个文件已交给 Locus")
             state = State.DONE
             configured = false
             return
         }
         gpxPath = gpxPaths[gpxIndex]
-        fileStartedAt = now
         pickRecovers = 0
         pickMissRetries = 0
         announce("Importing file ${gpxIndex + 1}/${gpxPaths.size}")
@@ -674,9 +675,11 @@ class LocusAutomationService : AccessibilityService() {
             // Sitting in a wrong folder (previous group, deeper level): roll up one
             // step per tick until the crumb trail aligns with the target path.
             libMissCount = 0
+            libPrepLevel = 0
             if (!clickUpButton(ui)) performGlobalAction(GLOBAL_ACTION_BACK)
             return
         }
+        libPrepLevel = crumbDepth
         val targetName = targetPath.getOrNull(crumbDepth)
         if (targetName == null) {
             // Every level of this path exists; move on to the next not-yet-created
@@ -749,6 +752,7 @@ class LocusAutomationService : AccessibilityService() {
     private fun advanceTargetFolder(): Boolean {
         val next = createQueue.removeFirstOrNull() ?: return false
         targetPath = next
+        libPrepLevel = 0
         libScrolls = 0
         libScrollPhase = 0
         libRowsSig = ""
@@ -1294,26 +1298,72 @@ class LocusAutomationService : AccessibilityService() {
 
     private fun fail(message: String) {
         Log.w(TAG, "failed: $message")
-        progressOverlay?.finish(message, success = false)
+        progressOverlay?.finish(success = false, message = message)
         state = State.DONE
         configured = false
     }
 
+    /** Pill content: small action label + prominent target name (new_design.md). */
+    private fun overlayDetail(): Triple<String, String, String?> = when (state) {
+        State.START -> Triple("正在启动导入", parentFolder, null)
+        State.LIB_PREP -> Triple(
+            "正在检查库文件夹",
+            targetPath.getOrNull(libPrepLevel) ?: targetPath.lastOrNull() ?: parentFolder,
+            "文件夹 ${folderCount - createQueue.size}/${folderCount}",
+        )
+        State.LIB_CREATE -> Triple(
+            "正在创建文件夹",
+            createName,
+            "文件夹 ${folderCount - createQueue.size}/${folderCount}",
+        )
+        State.LIB_AFTER_CREATE -> Triple(
+            "正在保存文件夹",
+            createName,
+            "文件夹 ${folderCount - createQueue.size}/${folderCount}",
+        )
+        State.PICK_TARGET -> Triple(
+            "正在选择目标文件夹",
+            targetPath.lastOrNull() ?: parentFolder,
+            null,
+        )
+        State.WAIT_IMPORT -> Triple(
+            "等待手动确认导入",
+            gpxPath.substringAfterLast('/').removeSuffix(".gpx"),
+            null,
+        )
+        State.DONE -> Triple("流程结束", "", null)
+    }
+
+    /** All distinct target folder paths to pre-create; the queue holds the tail. */
+    private val folderCount: Int
+        get() = maxOf(1, targetFolders.distinctBy { it.joinToString("/") }.size)
+
     private fun refreshProgress(force: Boolean = false) {
         if (state == State.DONE) return
         val now = SystemClock.elapsedRealtime()
-        if (!force && now - lastProgressRefreshAt < 1000) return
+        if (!force && now - lastProgressRefreshAt < 500) return
         lastProgressRefreshAt = now
         var overlay = progressOverlay
         if (overlay == null) {
-            overlay = LocusProgressOverlay(this)
+            overlay = ImportProgressOverlay(this)
             progressOverlay = overlay
         }
+        val (action, target, badge) = overlayDetail()
+        // Bar tracks the whole task in units of (folders + files) so it never moves
+        // backward across the folder-prep -> import phase boundary.
+        val inFolderPhase = state == State.LIB_PREP || state == State.LIB_CREATE ||
+            state == State.LIB_AFTER_CREATE
+        val folderUnitsDone = if (inFolderPhase) {
+            (folderCount - createQueue.size - 1).coerceAtLeast(0)
+        } else folderCount
+        val currentStep = folderUnitsDone + gpxIndex + 1
         overlay.update(
-            gpxIndex + 1,
-            gpxPaths.size,
-            ((now - fileStartedAt) / 1000).toInt(),
-            stateText(),
+            OverlayProgressStatus.RUNNING,
+            currentStep,
+            folderCount + gpxPaths.size,
+            action,
+            target,
+            badge,
         )
     }
 
