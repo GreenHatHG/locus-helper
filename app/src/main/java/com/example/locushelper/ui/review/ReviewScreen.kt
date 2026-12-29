@@ -83,6 +83,14 @@ fun ReviewScreen(
         bottomBar = {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = state.parentFolder,
+                        onValueChange = viewModel::setParentFolder,
+                        singleLine = true,
+                        label = { Text("父文件夹名称") },
+                        supportingText = { Text("所有路线的文件夹都会建在它下面") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

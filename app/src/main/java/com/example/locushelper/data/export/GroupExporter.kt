@@ -120,8 +120,7 @@ class GroupExporter @Inject constructor() {
         return candidate
     }
 
-    private companion object {
-        // Placeholder until the UI gains a parent-folder input (§5 自定义父文件夹名称).
+    companion object {
         const val DEFAULT_PARENT_FOLDER = "南宁红房子"
         // Fixed name chosen by the user (2026-12-29 round 5); not derived from the route.
         const val POINTS_DIR = "路点"

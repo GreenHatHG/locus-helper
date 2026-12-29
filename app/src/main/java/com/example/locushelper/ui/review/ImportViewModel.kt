@@ -30,6 +30,7 @@ class ImportViewModel @Inject constructor(
 ) : ViewModel() {
 
     data class UiState(
+        val parentFolder: String = GroupExporter.DEFAULT_PARENT_FOLDER,
         val preparing: Boolean = false,
         val files: List<GpxImportPreparer.PreparedFile> = emptyList(),
         val review: ReviewState = ReviewState(),
@@ -64,6 +65,10 @@ class ImportViewModel @Inject constructor(
         }
     }
 
+    fun setParentFolder(name: String) {
+        _state.update { it.copy(parentFolder = name) }
+    }
+
     fun toggleGroup(groupId: String) = updateReview { it.toggle(groupId) }
     fun selectAllGroups() = updateReview { it.selectAll() }
     fun deselectAllGroups() = updateReview { it.deselectAll() }
@@ -88,7 +93,11 @@ class ImportViewModel @Inject constructor(
             _state.update { it.copy(exporting = true, exported = emptyList(), exportErrors = emptyList()) }
             val classification = current.review.toClassification()
                 .let(::onlySelected)
-            val result = withContext(Dispatchers.IO) { exporter.export(classification, outputDir) }
+            // Blank input falls back to the default parent folder, not an empty name.
+            val parent = current.parentFolder.trim().ifBlank { GroupExporter.DEFAULT_PARENT_FOLDER }
+            val result = withContext(Dispatchers.IO) {
+                exporter.export(classification, outputDir, parentFolder = parent)
+            }
             _state.update {
                 it.copy(
                     exporting = false,
