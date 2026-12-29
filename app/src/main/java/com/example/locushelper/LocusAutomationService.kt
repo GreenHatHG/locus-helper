@@ -68,11 +68,16 @@ class LocusAutomationService : AccessibilityService() {
     private var parentPickerOpened = false
     private var pickerWasVisible = false
     private var pickerConfirmAt = 0L
+    /** SET_SORT neither sees the form nor the sort popup; gives up back to OPEN_FORM. */
+    private var setSortStallSince = 0L
     private var missingScrolls = 0
     private var lastMissingSig = ""
     private var libScrolls = 0
     private var libScrollPhase = 0
     private var libRowsSig = ""
+    /** Library list confirmed at the top (backward scroll moves nothing); skips
+     *  the phase-0 page-up. Fresh relaunch opens the library at the top. */
+    private var libAtTop = false
     private var lastScrollAt = 0L
     private val createdNames = mutableSetOf<String>()
     private var submittedAt = 0L
@@ -89,7 +94,7 @@ class LocusAutomationService : AccessibilityService() {
         START, LIB_PREP, LIB_CREATE, LIB_AFTER_CREATE, PICK_TARGET, WAIT_IMPORT, DONE
     }
 
-    private enum class CreatePhase { OPEN_FORM, CLICK_NEW_FOLDER, OPEN_PARENT_PICKER, PICK_PARENT, WAIT_PARENT_FIELD, SET_NAME, SUBMIT }
+    private enum class CreatePhase { OPEN_FORM, CLICK_NEW_FOLDER, OPEN_PARENT_PICKER, PICK_PARENT, WAIT_PARENT_FIELD, SET_NAME, SET_SORT, SUBMIT }
 
     // One getChild traversal per tick; parent links resolved in memory so clickTarget
     // never makes repeated .parent Binder calls while Locus's main thread is busy.
@@ -284,6 +289,21 @@ class LocusAutomationService : AccessibilityService() {
         fun upButton(): AccessibilityNodeInfo? = crumbUp
 
         fun folderRow(name: String): AccessibilityNodeInfo? = folderRows.firstOrNull { it.second == name }?.first
+
+        /** True when node sits inside a clickable full-width row (e.g. a list row's
+         * ⋮ button). The add-folder FAB has no such ancestor; without this cut the
+         * row button wins the bottom-strip pick and the add dialog never opens. */
+        fun hasClickableWideAncestor(node: AccessibilityNodeInfo): Boolean {
+            var cur = parentOf[node]
+            var hops = 0
+            while (cur != null && hops < 8) {
+                val b = cur.boundsInScreen()
+                if (cur.isClickable && !b.isEmpty && b.width() >= frame.width() * 0.75f) return true
+                cur = parentOf[cur]
+                hops++
+            }
+            return false
+        }
     }
 
     override fun onServiceConnected() {
@@ -372,6 +392,8 @@ class LocusAutomationService : AccessibilityService() {
         libScrolls = 0
         libScrollPhase = 0
         libRowsSig = ""
+        // CLEAR_TASK relaunch reopens My Library at the top of the list.
+        libAtTop = true
         lastScrollAt = 0L
         createdNames.clear()
         createdAtMs.clear()
@@ -637,15 +659,22 @@ class LocusAutomationService : AccessibilityService() {
         if (!canActNow(CLICK_COOLDOWN_MS)) return
 
         val crumbs = ui.crumbs
-        val onPath = crumbs.size <= targetPath.size && targetPath.take(crumbs.size) == crumbs
-        if (!crumbs.isEmpty() && !onPath) {
+        // Long folder names overflow the crumb strip and drop OLDER chips, so the
+        // visible chips are a tail of the true path aligned at an unknown depth
+        // (depth 2 of a 3-level path can show just [2026-11-14…]). Match against
+        // every depth, deepest first; a wrong branch still mismatches and rolls up.
+        val crumbDepth = if (crumbs.isEmpty()) 0 else
+            (crumbs.size..targetPath.size).reversed().firstOrNull { d ->
+                targetPath.subList(d - crumbs.size, d) == crumbs
+            }
+        if (crumbDepth == null) {
             // Sitting in a wrong folder (previous group, deeper level): roll up one
-            // step per tick until the crumb trail is a prefix of the target path.
+            // step per tick until the crumb trail aligns with the target path.
             libMissCount = 0
             if (!clickUpButton(ui)) performGlobalAction(GLOBAL_ACTION_BACK)
             return
         }
-        val targetName = targetPath.getOrNull(crumbs.size)
+        val targetName = targetPath.getOrNull(crumbDepth)
         if (targetName == null) {
             // Every level of this path exists; move on to the next not-yet-created
             // path (the crumb check above rolls the list back up toward it), and
@@ -654,7 +683,7 @@ class LocusAutomationService : AccessibilityService() {
             beginFirstImport()
             return
         }
-        val isLeaf = crumbs.size == targetPath.size - 1
+        val isLeaf = crumbDepth == targetPath.size - 1
         val row = ui.folderRow(targetName)
         if (row != null) {
             libMissCount = 0
@@ -697,7 +726,7 @@ class LocusAutomationService : AccessibilityService() {
             fail("无法创建文件夹：$createKey")
             return
         }
-        startCreate(targetName, crumbs)
+        startCreate(targetName, targetPath.take(crumbDepth))
     }
 
     /** Queue drained: start the first import. LIB_PREP leaves targetPath at the
@@ -733,6 +762,7 @@ class LocusAutomationService : AccessibilityService() {
         parentPickerOpened = false
         pickerWasVisible = false
         pickerConfirmAt = 0L
+        setSortStallSince = 0L
         libMissCount = 0
         state = State.LIB_CREATE
     }
@@ -847,11 +877,52 @@ class LocusAutomationService : AccessibilityService() {
                     ?: ui.editFields.filter { it.boundsInScreen().top > firstTop }.minByOrNull { it.boundsInScreen().top }
                 if (field == null) return
                 if (field.text?.toString()?.trim() == createName) {
-                    createPhase = CreatePhase.SUBMIT
+                    createPhase = CreatePhase.SET_SORT
                 } else if (SystemClock.elapsedRealtime() - lastSetTextAt > 500) {
                     lastSetTextAt = SystemClock.elapsedRealtime()
                     val ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, bundleOfText(createName))
                     Log.d(TAG, "set folder name '$createName': $ok")
+                }
+            }
+            CreatePhase.SET_SORT -> {
+                when {
+                    ui.isForm -> {
+                        setSortStallSince = 0L
+                        val sortField = ui.labeledField(SORT_LABELS) ?: ui.editFields.firstOrNull { field ->
+                            SORT_FIELD_VALUES.any { field.text?.toString()?.trim().equals(it, ignoreCase = true) }
+                        }
+                        if (sortField == null) {
+                            // Keep the flow alive if Locus renames the field; default sorting applies.
+                            Log.w(TAG, "sort field not found on form, keep default")
+                            createPhase = CreatePhase.SUBMIT
+                        } else {
+                            val value = sortField.text?.toString()?.trim().orEmpty()
+                            if (SORT_DISTANCE_LABELS.any { value.equals(it, ignoreCase = true) }) {
+                                createPhase = CreatePhase.SUBMIT
+                            } else if (canActNow(CLICK_COOLDOWN_MS)) {
+                                if (clickField(sortField)) throttleClick()
+                            }
+                        }
+                    }
+                    ui.hasVisibleLabel(SORT_DISTANCE_LABELS) -> {
+                        setSortStallSince = 0L
+                        if (canActNow(CLICK_COOLDOWN_MS)) {
+                            val option = ui.filter { node -> SORT_DISTANCE_LABELS.any { matchesLabel(node, it) } }
+                                .mapNotNull { ui.clickTarget(it) }
+                                .filter { it.isVisibleToUser && !it.boundsInScreen().isEmpty }
+                                .firstOrNull()
+                            if (option != null && clickNodeOrParent(option)) throttleClick()
+                        }
+                    }
+                    else -> {
+                        // Popup rendering or closing; only bail out after a real stall.
+                        if (setSortStallSince == 0L) {
+                            setSortStallSince = SystemClock.elapsedRealtime()
+                        } else if (SystemClock.elapsedRealtime() - setSortStallSince > 5000) {
+                            setSortStallSince = 0L
+                            createPhase = CreatePhase.OPEN_FORM
+                        }
+                    }
                 }
             }
             CreatePhase.SUBMIT -> {
@@ -941,12 +1012,23 @@ class LocusAutomationService : AccessibilityService() {
             if (arrived) return BrowserAction.Arrived
         }
 
-        val isPrefix = crumbs.size < goal.size && goal.take(crumbs.size) == crumbs
-        if (!isPrefix) {
+        // Long folder names drop OLDER crumb chips, so the visible chips are a tail
+        // of the walked path aligned at an unknown depth (depth 2 of a 3-level goal
+        // can show just [2026-11-14…]). Align against every depth, deepest first;
+        // a wrong branch still mismatches and rolls up one level.
+        val crumbDepth = if (crumbs.isEmpty()) 0 else
+            (crumbs.size..goal.size).reversed().firstOrNull { d ->
+                goal.subList(d - crumbs.size, d) == crumbs
+            }
+        if (crumbDepth == null) {
             if (clickUpButton(ui)) throttleClick()
             return BrowserAction.Waiting
         }
-        val nextName = goal[crumbs.size]
+        if (crumbDepth == goal.size) {
+            pendingLeafName = ""
+            return BrowserAction.Arrived
+        }
+        val nextName = goal[crumbDepth]
         val row = ui.folderRow(nextName)
         if (row != null) {
             missingScrolls = 0
@@ -985,32 +1067,47 @@ class LocusAutomationService : AccessibilityService() {
         return BrowserAction.Missing(nextName)
     }
 
-    // Searches the visible list for a missing target row: phase 0 pages down to the
-    // end, phase 1 pages back up to the top (My Library reopens at its last viewed
-    // position, so the row can be either side). True while the search is still
+    // Searches the visible list for a missing target row: phase 0 pages back up to
+    // the top (a just-created folder lands at the top while Locus keeps the list at
+    // its old scroll offset, so the row is invisible above the viewport), phase 1
+    // pages down, phase 2 pages up again as fallback. True while the search is still
     // running; false when exhausted so a truly absent folder falls through to creation.
     private fun tryScrollForMissing(ui: UiSnapshot, targetName: String): Boolean {
-        if (libScrollPhase > 1) return false
+        if (libAtTop && libScrollPhase == 0) libScrollPhase = 1
+        if (libScrollPhase > 2) return false
         val rowsSig = ui.folderRows.joinToString(",") { it.second }
-        if (libScrolls > 0 && rowsSig == libRowsSig) {
+        val moved = libScrolls > 0 && rowsSig != libRowsSig
+        if (moved) libAtTop = false
+        if (libScrolls > 0 && !moved) {
+            // No movement: a no-op BACKWARD means we sit at the top (confirmed).
+            if (libScrollPhase != 1) libAtTop = true
             Log.d(TAG, "library list scroll phase $libScrollPhase exhausted, '$targetName' absent")
             libScrollPhase++
             libScrolls = 0
             libRowsSig = ""
-            return libScrollPhase <= 1
+            return libScrollPhase <= 2
         }
         if (libScrolls >= MAX_LIST_SCROLLS) {
             libScrollPhase++
             libScrolls = 0
             libRowsSig = ""
-            return libScrollPhase <= 1
+            return libScrollPhase <= 2
         }
         val scrollable = ui.filter { it.isScrollable }.firstOrNull() ?: return false
         val now = SystemClock.elapsedRealtime()
         if (now - lastScrollAt < 450) return true
-        val action = if (libScrollPhase == 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        val action = if (libScrollPhase == 1) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        if (!scrollable.performAction(action)) return false
+        if (!scrollable.performAction(action)) {
+            // At the list end the action fails outright; move to the next phase
+            // instead of aborting (a forward abort skipped the upward search and
+            // triggered a duplicate create for a folder sitting above the viewport).
+            if (libScrollPhase != 1) libAtTop = true
+            libScrollPhase++
+            libScrolls = 0
+            libRowsSig = ""
+            return libScrollPhase <= 2
+        }
         libScrolls++
         libRowsSig = rowsSig
         lastScrollAt = now
@@ -1061,7 +1158,7 @@ class LocusAutomationService : AccessibilityService() {
             val b = it.boundsInScreen()
             it.isClickable && it.isVisibleToUser && !b.isEmpty &&
                 b.centerY() >= strip && b.centerX() > frame.right - frame.width() * 0.3f &&
-                b.width() < frame.width() * 0.4f
+                b.width() < frame.width() * 0.4f && !ui.hasClickableWideAncestor(it)
         }.maxByOrNull { it.boundsInScreen().bottom }
         return node != null && clickNodeOrParent(node)
     }
@@ -1229,7 +1326,7 @@ class LocusAutomationService : AccessibilityService() {
          *  while the user is deciding (AGENTS.md keeps the native confirm step). */
         private const val MANUAL_CONFIRM_TIMEOUT_MS = 600_000L
         private const val CLICK_COOLDOWN_MS = 750L
-        private const val MAX_LIST_SCROLLS = 8
+        private const val MAX_LIST_SCROLLS = 12
 
         private val LIBRARY_LABELS = listOf("我的库", "My library", "My Library")
         private val PARENT_LABELS = listOf("上级文件夹", "Parent folder")
@@ -1241,6 +1338,13 @@ class LocusAutomationService : AccessibilityService() {
         private val CLOSE_LABELS = listOf("关闭", "Close")
         private val IMPORT_LABELS = listOf("导入", "Import")
         private val NAME_LABELS = listOf("图标和名称", "Icon and name", "Icon & name")
+        private val SORT_LABELS = listOf("排序方式", "Sort by", "Sorting")
+        /** Sort popup options (Locus 4.37.1.1); also identifies the spinner field on the form. */
+        private val SORT_FIELD_VALUES = listOf(
+            "距离", "Distance", "名称", "Name", "创建时间", "Date created",
+            "更新时间", "Date modified", "轨迹", "Track", "地理寻宝", "Geocache",
+        )
+        private val SORT_DISTANCE_LABELS = listOf("距离", "Distance")
         private val CLOUD_TIP_LABELS = listOf("好的，知道了", "Got it")
         private val ROOT_FOLDER_LABELS = listOf("根文件夹", "Root folder")
         private val PICKER_TITLES = listOf("选择文件夹", "Select folder", "Choose folder", "Choose Folder")
