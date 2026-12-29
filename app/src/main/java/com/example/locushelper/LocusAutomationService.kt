@@ -1303,9 +1303,11 @@ class LocusAutomationService : AccessibilityService() {
         configured = false
     }
 
-    private fun autoConfirmEnabled(): Boolean = runCatching {
-        Settings.Global.getInt(contentResolver, SETTING_AUTO_CONFIRM) == 1
-    }.getOrDefault(false)
+    private fun autoConfirmEnabled(): Boolean =
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_AUTO_CONFIRM, false) ||
+            runCatching {
+                Settings.Global.getInt(contentResolver, SETTING_AUTO_CONFIRM) == 1
+            }.getOrDefault(false)
 
     companion object {
         const val EXTRA_PARENT_FOLDER = "parent_folder"
@@ -1315,6 +1317,9 @@ class LocusAutomationService : AccessibilityService() {
         const val EXTRA_GPX_PATHS = "gpx_paths"
         const val PREFS_NAME = "locus_automation"
         const val KEY_PENDING = "pending"
+
+        /** User-facing switch: auto-tap the final import button ("自动确认导入"). */
+        const val KEY_AUTO_CONFIRM = "auto_confirm"
 
         /** Regression-only switch: Settings.Global 1 = tap the final import button automatically. */
         const val SETTING_AUTO_CONFIRM = "locus_helper_auto_confirm"

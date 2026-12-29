@@ -1,5 +1,6 @@
 package com.example.locushelper.ui.home
 
+import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -27,16 +28,21 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.locushelper.LocusAutomationService
 import com.example.locushelper.data.GpxImportPreparer.FileStatus
 import com.example.locushelper.ui.review.ImportViewModel
 
@@ -50,6 +56,12 @@ fun HomeScreen(
     val state by viewModel.state.collectAsState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val context = LocalContext.current
+    val prefs = remember {
+        context.getSharedPreferences(LocusAutomationService.PREFS_NAME, Context.MODE_PRIVATE)
+    }
+    var autoConfirm by remember {
+        mutableStateOf(prefs.getBoolean(LocusAutomationService.KEY_AUTO_CONFIRM, false))
+    }
 
     val filePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenMultipleDocuments(),
@@ -84,6 +96,28 @@ fun HomeScreen(
                 OutlinedButton(onClick = onOpenAccessibilitySettings) {
                     Text("无障碍设置")
                 }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("自动确认导入", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "开启后 Locus 的导入确认按钮会自动点击，不再手动确认",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = autoConfirm,
+                    onCheckedChange = {
+                        autoConfirm = it
+                        prefs.edit()
+                            .putBoolean(LocusAutomationService.KEY_AUTO_CONFIRM, it)
+                            .apply()
+                    },
+                )
             }
             if (state.preparing) {
                 Row(
