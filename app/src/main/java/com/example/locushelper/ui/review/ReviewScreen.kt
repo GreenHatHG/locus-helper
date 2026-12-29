@@ -1,9 +1,11 @@
 package com.example.locushelper.ui.review
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Cancel
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -32,9 +35,11 @@ import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material.icons.rounded.TrendingDown
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -59,16 +64,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.locushelper.data.model.GeoObject
+import com.example.locushelper.data.stats.RouteStatsCalculator
 import com.example.locushelper.ui.automation.AutomationLauncher
 import com.example.locushelper.ui.components.DockedBottomBar
 import com.example.locushelper.ui.components.LocusPrimaryButton
-import com.example.locushelper.ui.components.MetaChip
 import com.example.locushelper.ui.theme.LocusTheme
 import java.io.File
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Review: per-group cards (select / rename / move points), the unassigned pool, and
@@ -136,8 +151,8 @@ fun ReviewScreen(
                 ) {
                     Text(
                         text = "已选 ${state.review.selectedGroups.size} / ${state.review.groups.size} 组",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = LocusTheme.colors.textSecondary,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = LocusTheme.colors.textPrimary,
                     )
                     TextButton(
                         onClick = if (state.review.allSelected) viewModel::deselectAllGroups
@@ -324,42 +339,55 @@ private fun GroupCard(
         label = "waypoints_arrow",
     )
 
-    val bg = if (group.selected) colors.cardSelected else colors.card
-    val borderColor = if (group.selected) colors.borderSelected else colors.border
-    val borderWidth = if (group.selected) 1.5.dp else 1.dp
+    // Gain/loss under 5 m is indistinguishable from GPS noise.
+    val elevationGain = group.stats.elevationGainMeters?.takeIf { it >= 5.0 }?.roundToInt()
+    val elevationLoss = group.stats.elevationLossMeters?.takeIf { it >= 5.0 }?.roundToInt()
+    val hasStats = group.stats.distanceMeters != null ||
+        group.stats.durationSeconds != null ||
+        elevationGain != null || elevationLoss != null
+
+    // Softer selected state: tinted wash + low-saturation border, so multiple selected
+    // cards don't stack up heavy green frames.
+    val cardBg by animateColorAsState(
+        targetValue = if (group.selected) colors.cardSelected else colors.card,
+        label = "card_bg",
+    )
+    val cardBorder by animateColorAsState(
+        targetValue = if (group.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+        else colors.border,
+        label = "card_border",
+    )
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = bg,
-        border = BorderStroke(borderWidth, borderColor),
+        color = cardBg,
+        border = BorderStroke(if (group.selected) 1.25.dp else 1.dp, cardBorder),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
+            // Layer 1: compact checkbox + bold title (weight(1f) never collides) + 32dp edit button.
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggle)
-                    .padding(start = 10.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
-                Checkbox(
-                    checked = group.selected,
-                    onCheckedChange = { onToggle() },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = MaterialTheme.colorScheme.primary,
-                        checkmarkColor = MaterialTheme.colorScheme.onPrimary,
-                        uncheckedColor = colors.textTertiary,
+                    .padding(
+                        start = 14.dp, end = 12.dp, top = 14.dp,
+                        bottom = if (hasStats) 10.dp else 12.dp,
                     ),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CompactSelectionBox(
+                    checked = group.selected,
+                    modifier = Modifier.padding(top = 2.dp),
                 )
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(top = 6.dp, end = 6.dp),
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = group.name.ifBlank { "未命名路线" },
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                         color = colors.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -374,122 +402,327 @@ private fun GroupCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MetaChip(
-                            text = "${group.lineCount} 条轨迹",
-                            icon = Icons.Rounded.Route,
-                            containerColor = if (group.selected) colors.primarySoft
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (group.selected) MaterialTheme.colorScheme.primary
-                            else colors.textSecondary,
-                        )
-                        MetaChip(
-                            text = "${group.points.size} 个地点",
-                            icon = Icons.Rounded.Place,
-                            containerColor = if (group.selected) colors.primarySoft
-                            else MaterialTheme.colorScheme.surfaceVariant,
-                            contentColor = if (group.selected) MaterialTheme.colorScheme.primary
-                            else colors.textSecondary,
-                        )
-                    }
                 }
 
-                IconButton(
-                    onClick = onRename,
+                Box(
                     modifier = Modifier
-                        .padding(top = 4.dp)
-                        .size(34.dp)
+                        .size(32.dp)
                         .clip(CircleShape)
                         .background(
-                            if (group.selected) colors.primarySoft.copy(alpha = 0.7f)
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
-                        ),
+                            if (group.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f)
+                            else MaterialTheme.colorScheme.surfaceVariant
+                        )
+                        .clickable(onClick = onRename),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
                         contentDescription = "重命名分组",
-                        tint = colors.textSecondary,
+                        tint = if (group.selected) MaterialTheme.colorScheme.primary
+                        else colors.textSecondary,
                         modifier = Modifier.size(16.dp),
                     )
                 }
             }
 
-            if (group.points.isNotEmpty()) {
-                HorizontalDivider(
-                    color = if (group.selected) colors.borderSelected.copy(alpha = 0.14f)
-                    else colors.divider,
+            // Layer 2: outdoor metrics strip (the visual lead).
+            if (hasStats) {
+                RouteMetricsStrip(
+                    distanceMeters = group.stats.distanceMeters,
+                    durationSeconds = group.stats.durationSeconds,
+                    elevationGain = elevationGain,
+                    elevationLoss = elevationLoss,
+                    isSelected = group.selected,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { expanded = !expanded }
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = if (expanded) "收起地点 (${group.points.size})"
-                        else "展开地点 (${group.points.size})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
+            }
+
+            // Layer 3: merged bottom bar — counts left, expand toggle right (saves a full row).
+            HorizontalDivider(
+                color = if (group.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                else colors.divider,
+            )
+            val hasWaypoints = group.points.isNotEmpty()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (group.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.04f)
+                        else colors.canvas.copy(alpha = 0.45f)
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .rotate(arrowRotation),
+                    .then(if (hasWaypoints) Modifier.clickable { expanded = !expanded } else Modifier)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    InlineStatLabel(
+                        icon = Icons.Rounded.Route,
+                        text = "${group.lineCount} 条轨迹",
+                        tint = if (group.selected) MaterialTheme.colorScheme.primary
+                        else colors.textSecondary,
+                    )
+                    InlineStatLabel(
+                        icon = Icons.Rounded.Place,
+                        text = "${group.points.size} 个地点",
+                        tint = if (group.selected) MaterialTheme.colorScheme.primary
+                        else colors.textSecondary,
                     )
                 }
-
-                AnimatedVisibility(visible = expanded) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                if (hasWaypoints) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        group.points.forEach { wp ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Text(
+                            text = if (expanded) "收起" else "展开地点",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .rotate(arrowRotation),
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = expanded && hasWaypoints) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (group.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.04f)
+                            else colors.canvas.copy(alpha = 0.45f)
+                        )
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    HorizontalDivider(
+                        color = if (group.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                        else colors.divider,
+                        modifier = Modifier.padding(bottom = 4.dp),
+                    )
+                    group.points.forEach { wp ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                            )
+                            Text(
+                                text = wp.name ?: "未命名地点",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onUnassign(wp) },
+                                modifier = Modifier.size(24.dp),
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(5.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "移出分组",
+                                    tint = colors.textTertiary,
+                                    modifier = Modifier.size(15.dp),
                                 )
-                                Text(
-                                    text = wp.name ?: "未命名地点",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.textSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                IconButton(
-                                    onClick = { onUnassign(wp) },
-                                    modifier = Modifier.size(24.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Close,
-                                        contentDescription = "移出分组",
-                                        tint = colors.textTertiary,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+/** Equal-width strip: distance · duration · elevation gain · loss. */
+@Composable
+private fun RouteMetricsStrip(
+    distanceMeters: Double?,
+    durationSeconds: Long?,
+    elevationGain: Int?,
+    elevationLoss: Int?,
+    isSelected: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = LocusTheme.colors
+    val primary = MaterialTheme.colorScheme.primary
+    val elevationFormatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
+
+    val items = buildList {
+        distanceMeters?.let {
+            if (it < 1000) {
+                add(MetricCellData(Icons.Rounded.Straighten, "距离", "${it.roundToInt()}", " m"))
+            } else {
+                add(
+                    MetricCellData(
+                        Icons.Rounded.Straighten, "距离",
+                        String.format(Locale.US, "%.1f", it / 1000), " km",
+                    ),
+                )
+            }
+        }
+        durationSeconds?.let {
+            add(MetricCellData(Icons.Rounded.Schedule, "耗时", RouteStatsCalculator.formatDuration(it), ""))
+        }
+        elevationGain?.let {
+            add(MetricCellData(Icons.Rounded.Terrain, "爬升", "+${elevationFormatter.format(it)}", " m"))
+        }
+        elevationLoss?.let {
+            add(MetricCellData(Icons.Rounded.TrendingDown, "下降", "-${elevationFormatter.format(it)}", " m"))
+        }
+    }
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .background(colors.card) // card (not white): keeps dark mode correct
+            .border(
+                width = 0.5.dp,
+                color = if (isSelected) primary.copy(alpha = 0.14f) else colors.border,
+                shape = RoundedCornerShape(11.dp),
+            )
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items.forEachIndexed { index, cell ->
+            if (index > 0) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(colors.divider),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = cell.icon,
+                        contentDescription = null,
+                        tint = colors.textTertiary,
+                        modifier = Modifier.size(12.dp),
+                    )
+                    Text(
+                        text = cell.label,
+                        fontSize = 10.sp,
+                        lineHeight = 12.sp,
+                        color = colors.textTertiary,
+                    )
+                }
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(
+                            SpanStyle(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.textPrimary,
+                            ),
+                        ) { append(cell.value) }
+                        if (cell.unit.isNotEmpty()) {
+                            withStyle(
+                                SpanStyle(
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.textSecondary,
+                                ),
+                            ) { append(cell.unit) }
+                        }
+                    },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                )
+            }
+        }
+    }
+}
+
+private data class MetricCellData(
+    val icon: ImageVector,
+    val label: String,
+    val value: String,
+    val unit: String,
+)
+
+@Composable
+private fun InlineStatLabel(
+    icon: ImageVector,
+    text: String,
+    tint: Color,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = tint,
+        )
+    }
+}
+
+@Composable
+private fun CompactSelectionBox(
+    checked: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val primary = MaterialTheme.colorScheme.primary
+    val bg by animateColorAsState(
+        targetValue = if (checked) primary else Color.Transparent,
+        label = "check_bg",
+    )
+    Box(
+        modifier = modifier
+            .size(21.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .border(
+                width = 1.5.dp,
+                color = if (checked) primary
+                else LocusTheme.colors.textTertiary.copy(alpha = 0.6f),
+                shape = RoundedCornerShape(6.dp),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (checked) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(14.dp),
+            )
         }
     }
 }
