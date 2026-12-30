@@ -26,6 +26,41 @@ class GpxExporterTest {
     }
 
     @Test
+    fun `track with 2bulu id gets a native trk link`() {
+        val source = GeoFile(
+            sourceName = "test.gpx",
+            objects = listOf(
+                GeoObject.Track(
+                    "轨迹A",
+                    listOf(TrackSegment(listOf(GeoPoint(1.0, 2.0)))),
+                    trackId = "76302064",
+                ),
+            ),
+        )
+        val out = tmp.newFile("out.gpx")
+        GpxExporter().export(source, out)
+        val text = out.reader().readText()
+
+        assertTrue(text.contains(
+            "<link href=\"OutdoorsAssistant.openDetail://type=2&amp;id=76302064\">"))
+        assertTrue(text.contains("<text>打开两步路原始轨迹</text>"))
+    }
+
+    @Test
+    fun `track without 2bulu id gets no link`() {
+        val source = GeoFile(
+            sourceName = "test.gpx",
+            objects = listOf(
+                GeoObject.Track("轨迹A", listOf(TrackSegment(listOf(GeoPoint(1.0, 2.0))))),
+            ),
+        )
+        val out = tmp.newFile("out.gpx")
+        GpxExporter().export(source, out)
+
+        assertTrue(!out.reader().readText().contains("<link"))
+    }
+
+    @Test
     fun `exported file reparses to the same IR`() {
         val source = GeoFile(
             sourceName = "test.gpx",

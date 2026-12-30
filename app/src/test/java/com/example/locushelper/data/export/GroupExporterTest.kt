@@ -6,6 +6,7 @@ import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.GeoPoint
 import com.example.locushelper.data.model.TrackSegment
 import com.example.locushelper.data.parser.GpxParser
+import com.example.locushelper.data.parser.KmzParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -31,13 +32,67 @@ class GroupExporterTest {
     private fun classification(vararg files: GeoFile) =
         Classifier().classify(files.toList())
 
+    private fun kmzOf(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zip ->
+            for ((name, bytes) in entries) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test
+    fun `point file uses original kmz passthrough with attachments`() {
+        val docKml = """<kml xmlns="http://www.opengis.net/kml/2.2">
+            <Document>
+              <name><![CDATA[2025-12-18 07:31南宁红房子]]></name>
+              <Placemark><name>轨迹片段1</name>
+                <gx:Track xmlns:gx="http://www.google.com/kml/ext/2.2">
+                  <gx:coord>121.0 25.0</gx:coord><when>2025-12-17T23:31:58Z</when>
+                </gx:Track>
+              </Placemark>
+              <Placemark id="realPoint"><name>营地</name>
+                <description><![CDATA[<div><img src="files/a.jpg" /></div>]]></description>
+                <Point><coordinates>121.0,25.0</coordinates></Point>
+              </Placemark>
+              <Placemark id="realPoint"><name>起点</name>
+                <Point><coordinates>121.1,25.1</coordinates></Point>
+              </Placemark>
+            </Document>
+          </kml>"""
+        val file = KmzParser("test.kmz").parse(
+            kmzOf("doc.kml" to docKml.toByteArray(), "files/a.jpg" to "jpegbytes".toByteArray()),
+        )
+        val c = Classifier().classify(listOf(file))
+        val outDir = tmp.newFolder("out")
+
+        val result = GroupExporter().export(c, outDir)
+
+        assertTrue(result.errors.isEmpty())
+        // Track file + point KMZ (original passthrough, not a rebuilt GPX).
+        assertEquals(2, result.files.size)
+        val pointFile = result.files.single { it.name.endsWith(".kmz") }
+        val zip = java.util.zip.ZipFile(pointFile)
+        val doc = zip.getInputStream(zip.getEntry("doc.kml")).readBytes().decodeToString()
+        val photo = zip.getInputStream(zip.getEntry("files/a.jpg")).readBytes()
+        zip.close()
+        assertTrue(!doc.contains("gx:Track"))
+        assertTrue(doc.contains("<![CDATA[<div><img src=\"files/a.jpg\" /></div>]]>"))
+        assertEquals("jpegbytes", photo.decodeToString())
+        val parsed = KmzParser("t").parse(pointFile.readBytes())
+        assertEquals(listOf("营地", "起点"), parsed.objects.map { it.name })
+    }
+
     @Test
     fun `multi-line group merges all lines into one multi-trk file plus one point file`() {
         val c = classification(
             GeoFile(
                 "a.kml",
                 listOf(
-                    track("轨迹片段1"),
+                    track("轨迹片段1").copy(trackId = "76302064"),
                     track("轨迹片段2"),
                     wpt("起点"),
                     wpt("营地"),
@@ -69,6 +124,11 @@ class GroupExporterTest {
         val mergedTrack = merged.objects[0] as GeoObject.Track
         assertEquals("2025-12-18 0731南宁红房子", mergedTrack.name)
         assertEquals(2, mergedTrack.segments.size)
+        // The 2bulu id survives the merge and is emitted as a native trk link.
+        assertTrue(
+            File(outDir, "2025-12-18 0731南宁红房子.gpx").readText()
+                .contains("OutdoorsAssistant.openDetail://type=2&amp;id=76302064"),
+        )
         val pointFile = File(outDir, "2025-12-18 0731南宁红房子 (2).gpx")
         val parsed = pointFile.reader().use { GpxParser("t").parse(it) }
         assertEquals(listOf("起点", "营地"), parsed.objects.map { it.name })

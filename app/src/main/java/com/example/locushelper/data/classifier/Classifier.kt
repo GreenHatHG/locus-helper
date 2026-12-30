@@ -29,6 +29,11 @@ class Classifier {
         /** Folder path the group was built from; empty for structure/name-based groups. */
         val folderPath: List<String>,
         val sourceName: String,
+        /** KMZ resources (photos) of the source file, for re-packaging point exports. */
+        val attachments: Map<String, ByteArray> = emptyMap(),
+        /** Original doc.kml of the source KMZ, set only when this group owns ALL of
+         *  the file's waypoints — the export can then pass it through verbatim. */
+        val rawKml: ByteArray? = null,
     )
 
     data class Classification(
@@ -54,6 +59,7 @@ class Classifier {
                     points = waypoints.toList(),
                     folderPath = folder,
                     sourceName = file.sourceName,
+                    attachments = file.attachments,
                 )
                 continue
             }
@@ -74,6 +80,7 @@ class Classifier {
                     points = pts,
                     folderPath = folder,
                     sourceName = file.sourceName,
+                    attachments = file.attachments,
                 )
                 attached += folderLines
                 attached += pts
@@ -116,6 +123,17 @@ class Classifier {
                 val idx = nearestLineGroupIndex(groups, file.sourceName, wp)
                 groups[idx] = groups[idx].copy(points = groups[idx].points + wp)
                 attached += wp
+            }
+        }
+        // Point-file passthrough: a group that owns ALL waypoints of a single-KML
+        // source reuses the original doc.kml verbatim (tracks stripped at export time).
+        for ((i, g) in groups.withIndex()) {
+            val file = files.firstOrNull { it.sourceName == g.sourceName } ?: continue
+            if (file.rawKml == null) continue
+            val waypointCount = file.objects.count { it is GeoObject.Waypoint }
+            val groupCount = groups.count { it.sourceName == g.sourceName }
+            if (groupCount == 1 && g.points.size == waypointCount) {
+                groups[i] = g.copy(rawKml = file.rawKml)
             }
         }
         return Classification(groups = groups)

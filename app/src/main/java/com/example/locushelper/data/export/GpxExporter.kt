@@ -35,6 +35,7 @@ class GpxExporter {
                 is GeoObject.Track -> {
                     serializer.startTag(null, "trk")
                     writeNameDesc(serializer, obj.name, null)
+                    obj.trackId?.let { writeTrackLink(serializer, it) }
                     for (segment in obj.segments) {
                         serializer.startTag(null, "trkseg")
                         for (pt in segment.points) writePoint(serializer, "trkpt", pt)
@@ -47,6 +48,18 @@ class GpxExporter {
         serializer.endTag(null, "gpx")
         serializer.endDocument()
         serializer.flush()
+    }
+
+    /** 2bulu source link on the track. Custom schemes in <desc> HTML die in Locus's
+     *  WebView (ERR_UNKNOWN_URL_SCHEME), but a native <trk><link> opens the app —
+     *  verified by the user on Locus 4.37.1.1 (2026-12-29). */
+    private fun writeTrackLink(serializer: XmlSerializer, trackId: String) {
+        serializer.startTag(null, "link")
+        serializer.attribute(null, "href", "$TWOBLU_SCHEME$trackId")
+        serializer.startTag(null, "text")
+        serializer.text(TRACK_LINK_TEXT)
+        serializer.endTag(null, "text")
+        serializer.endTag(null, "link")
     }
 
     private fun writePoint(serializer: XmlSerializer, tag: String, point: GeoPoint) {
@@ -75,5 +88,7 @@ class GpxExporter {
 
     private companion object {
         const val NS = "http://www.topografix.com/GPX/1/1"
+        const val TWOBLU_SCHEME = "OutdoorsAssistant.openDetail://type=2&id="
+        const val TRACK_LINK_TEXT = "打开两步路原始轨迹"
     }
 }
