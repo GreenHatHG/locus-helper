@@ -39,8 +39,8 @@ import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.Route
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Straighten
-import androidx.compose.material.icons.rounded.Terrain
 import androidx.compose.material.icons.rounded.TrendingDown
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -76,7 +76,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -85,7 +87,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.locushelper.LocusAutomationService
 import com.example.locushelper.data.model.GeoObject
-import com.example.locushelper.data.stats.RouteStatsCalculator
 import com.example.locushelper.ui.automation.AutomationLauncher
 import com.example.locushelper.ui.components.DockedBottomBar
 import com.example.locushelper.ui.components.LocusPrimaryButton
@@ -93,6 +94,7 @@ import com.example.locushelper.ui.theme.LocusTheme
 import java.io.File
 import java.text.NumberFormat
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -578,8 +580,12 @@ private fun GroupCard(
         label = "card_border",
     )
 
+    // Whole-card tap toggles selection; inner controls (edit / expand / unassign)
+    // consume their own clicks.
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle),
         shape = RoundedCornerShape(16.dp),
         color = cardBg,
         border = BorderStroke(if (group.selected) 1.25.dp else 1.dp, cardBorder),
@@ -589,7 +595,6 @@ private fun GroupCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggle)
                     .padding(
                         start = 14.dp, end = 12.dp, top = 14.dp,
                         bottom = if (hasStats) 10.dp else 12.dp,
@@ -612,16 +617,6 @@ private fun GroupCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (group.folderPath.isNotEmpty()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = group.folderPath.joinToString(" / "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
 
                 Box(
@@ -645,14 +640,13 @@ private fun GroupCard(
                 }
             }
 
-            // Layer 2: outdoor metrics strip (the visual lead).
+            // Layer 2: 2x2 bento metrics (the visual lead).
             if (hasStats) {
-                RouteMetricsStrip(
+                MetricsBentoGrid(
                     distanceMeters = group.stats.distanceMeters,
                     durationSeconds = group.stats.durationSeconds,
                     elevationGain = elevationGain,
                     elevationLoss = elevationLoss,
-                    isSelected = group.selected,
                     modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
                 )
             }
@@ -720,6 +714,8 @@ private fun GroupCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        // Consume taps so list-body taps don't bubble up and toggle selection.
+                        .clickable(onClick = {})
                         .background(
                             if (group.selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.04f)
                             else colors.canvas.copy(alpha = 0.45f)
@@ -770,124 +766,182 @@ private fun GroupCard(
     }
 }
 
-/** Equal-width strip: distance · duration · elevation gain · loss. */
+/**
+ * 2x2 bento grid (new_design.md): distance|duration on row 1, gain|loss on row 2.
+ * Each metric gets ~half the card width, so long values like 8小时32分 or +1,472 m
+ * never truncate the way they did in the old 4-column strip. Gain/loss use semantic
+ * theme colors (success/warning) so intensity is readable at a glance.
+ */
 @Composable
-private fun RouteMetricsStrip(
+private fun MetricsBentoGrid(
     distanceMeters: Double?,
     durationSeconds: Long?,
     elevationGain: Int?,
     elevationLoss: Int?,
-    isSelected: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocusTheme.colors
-    val primary = MaterialTheme.colorScheme.primary
-    val elevationFormatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
-
-    val items = buildList {
-        distanceMeters?.let {
-            if (it < 1000) {
-                add(MetricCellData(Icons.Rounded.Straighten, "距离", "${it.roundToInt()}", " m"))
-            } else {
-                add(
-                    MetricCellData(
-                        Icons.Rounded.Straighten, "距离",
-                        String.format(Locale.US, "%.1f", it / 1000), " km",
-                    ),
-                )
-            }
-        }
-        durationSeconds?.let {
-            add(MetricCellData(Icons.Rounded.Schedule, "耗时", RouteStatsCalculator.formatDuration(it), ""))
-        }
-        elevationGain?.let {
-            add(MetricCellData(Icons.Rounded.Terrain, "爬升", "+${elevationFormatter.format(it)}", " m"))
-        }
-        elevationLoss?.let {
-            add(MetricCellData(Icons.Rounded.TrendingDown, "下降", "-${elevationFormatter.format(it)}", " m"))
-        }
-    }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(11.dp))
-            .background(colors.card) // card (not white): keeps dark mode correct
-            .border(
-                width = 0.5.dp,
-                color = if (isSelected) primary.copy(alpha = 0.14f) else colors.border,
-                shape = RoundedCornerShape(11.dp),
-            )
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items.forEachIndexed { index, cell ->
-            if (index > 0) {
-                Box(
-                    modifier = Modifier
-                        .width(1.dp)
-                        .height(24.dp)
-                        .background(colors.divider),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            distanceMeters?.let {
+                MetricBentoCell(
+                    icon = Icons.Rounded.Straighten,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    label = "距离",
+                    value = formatMetricDistance(it),
+                    modifier = Modifier.weight(1f),
                 )
             }
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Icon(
-                        imageVector = cell.icon,
-                        contentDescription = null,
-                        tint = colors.textTertiary,
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Text(
-                        text = cell.label,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        color = colors.textTertiary,
-                    )
-                }
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.textPrimary,
-                            ),
-                        ) { append(cell.value) }
-                        if (cell.unit.isNotEmpty()) {
-                            withStyle(
-                                SpanStyle(
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.textSecondary,
-                                ),
-                            ) { append(cell.unit) }
-                        }
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            durationSeconds?.let {
+                MetricBentoCell(
+                    icon = Icons.Rounded.Schedule,
+                    iconTint = colors.textSecondary,
+                    label = "耗时",
+                    value = formatMetricDuration(it),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            elevationGain?.let {
+                MetricBentoCell(
+                    icon = Icons.Rounded.TrendingUp,
+                    iconTint = colors.successFg,
+                    label = "累计爬升",
+                    value = formatMetricElevation(it, isAscent = true),
+                    valueColor = colors.successFg,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            elevationLoss?.let {
+                MetricBentoCell(
+                    icon = Icons.Rounded.TrendingDown,
+                    iconTint = colors.warningFg,
+                    label = "累计下降",
+                    value = formatMetricElevation(it, isAscent = false),
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
     }
 }
 
-private data class MetricCellData(
-    val icon: ImageVector,
-    val label: String,
-    val value: String,
-    val unit: String,
-)
+@Composable
+private fun MetricBentoCell(
+    icon: ImageVector,
+    iconTint: Color,
+    label: String,
+    value: AnnotatedString,
+    modifier: Modifier = Modifier,
+    valueColor: Color = LocusTheme.colors.textPrimary,
+) {
+    val colors = LocusTheme.colors
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = colors.canvas,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Tinted circular icon badge.
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(iconTint.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = label,
+                    fontSize = 11.sp,
+                    lineHeight = 13.sp,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    text = value,
+                    color = valueColor,
+                    style = TextStyle(
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum", // tabular digits stay aligned
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+// Bold number + muted unit, per new_design.md's unitSpan treatment.
+@Composable
+private fun formatMetricDistance(meters: Double): AnnotatedString {
+    val unit = SpanStyle(fontSize = 11.sp, color = LocusTheme.colors.textSecondary)
+    return buildAnnotatedString {
+        if (meters < 1000) {
+            append("${meters.roundToInt()}")
+            withStyle(unit) { append(" m") }
+        } else {
+            append(String.format(Locale.US, "%.1f", meters / 1000))
+            withStyle(unit) { append(" km") }
+        }
+    }
+}
+
+@Composable
+private fun formatMetricDuration(seconds: Long): AnnotatedString {
+    val unit = SpanStyle(fontSize = 11.sp, color = LocusTheme.colors.textSecondary)
+    val totalMinutes = seconds / 60
+    val hours = totalMinutes / 60
+    val minutes = totalMinutes % 60
+    return buildAnnotatedString {
+        if (totalMinutes < 1) {
+            append("<1")
+            withStyle(unit) { append(" 分钟") }
+        } else if (hours == 0L) {
+            append("$minutes")
+            withStyle(unit) { append(" 分钟") }
+        } else {
+            append("$hours")
+            withStyle(unit) { append("小时") }
+            append("$minutes")
+            withStyle(unit) { append("分") }
+        }
+    }
+}
+
+@Composable
+private fun formatMetricElevation(meters: Int, isAscent: Boolean): AnnotatedString {
+    val unit = SpanStyle(fontSize = 11.sp, color = LocusTheme.colors.textSecondary)
+    val formatter = remember { NumberFormat.getIntegerInstance(Locale.US) }
+    return buildAnnotatedString {
+        append(if (isAscent) "+" else "-")
+        append(formatter.format(abs(meters)))
+        withStyle(unit) { append(" m") }
+    }
+}
 
 @Composable
 private fun InlineStatLabel(
