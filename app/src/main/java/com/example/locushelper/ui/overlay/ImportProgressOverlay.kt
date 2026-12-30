@@ -282,20 +282,20 @@ class ImportProgressOverlay(
 
     private val handler = Handler(Looper.getMainLooper())
     private val windowManager = context.getSystemService(WindowManager::class.java)
-    private val lifecycleOwner = OverlayLifecycleOwner()
+    private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var added = false
+    private var visible = true
     private var state by mutableStateOf(
         OverlayProgressUiState(0, 0, "准备中", ""),
     )
 
-    private val view = androidx.compose.ui.platform.ComposeView(context).apply {
-        lifecycleOwner.onCreate()
-        setViewTreeLifecycleOwner(lifecycleOwner)
-        setViewTreeSavedStateRegistryOwner(lifecycleOwner)
-        setContent {
-            LocusHelperTheme {
-                ImportProgressPill(state, onStop = onStop)
-            }
+    fun setVisible(visible: Boolean) {
+        if (this.visible == visible) return
+        this.visible = visible
+        if (visible) {
+            show()
+        } else {
+            remove()
         }
     }
 
@@ -309,7 +309,7 @@ class ImportProgressOverlay(
     ) {
         handler.removeCallbacks(hideRunnable)
         state = OverlayProgressUiState(currentStep, totalSteps, actionLabel, targetName, status, badge)
-        show()
+        if (visible) show()
     }
 
     /** Terminal state; auto-hides after a short readout (spec: 1.5s on success). */
@@ -345,18 +345,38 @@ class ImportProgressOverlay(
     private val hideRunnable = Runnable { remove() }
 
     private fun show() {
-        if (added) return
-        lifecycleOwner.resume()
-        runCatching { windowManager.addView(view, layoutParams()) }
+        if (!visible || added) return
+        // A destroyed ComposeView can't be resurrected; rebuild it on every re-show.
+        if (view == null) {
+            val owner = OverlayLifecycleOwner()
+            lifecycleOwner = owner
+            view = androidx.compose.ui.platform.ComposeView(context).apply {
+                owner.onCreate()
+                setViewTreeLifecycleOwner(owner)
+                setViewTreeSavedStateRegistryOwner(owner)
+                setContent {
+                    LocusHelperTheme {
+                        ImportProgressPill(state, onStop = onStop)
+                    }
+                }
+            }
+        }
+        lifecycleOwner?.resume()
+        val v = view ?: return
+        runCatching { windowManager.addView(v, layoutParams()) }
             .onSuccess { added = true }
     }
 
     private fun remove() {
         if (!added) return
-        lifecycleOwner.destroy()
-        runCatching { windowManager.removeView(view) }
+        view?.let { runCatching { windowManager.removeView(it) } }
+        lifecycleOwner?.destroy()
+        view = null
+        lifecycleOwner = null
         added = false
     }
+
+    private var view: androidx.compose.ui.platform.ComposeView? = null
 
     private fun layoutParams() = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,

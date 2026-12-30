@@ -314,8 +314,32 @@ class LocusAutomationService : AccessibilityService() {
         Log.i(TAG, "service connected")
     }
 
+    /** Last window-state event's app; recents/overview keeps the focus on Locus,
+     *  so the event source is the only signal that the user left the app. */
+    private var lastEventInLocus = true
+
+    /** Show the pill only when BOTH the last window event came from Locus AND the
+     *  focused window is Locus: the event source catches app switches (incl.
+     *  recents, which never moves focus), the focused-window check keeps Locus's
+     *  own background teardown/relaunch events from re-showing the pill. */
+    private fun locusInFront(): Boolean {
+        if (!lastEventInLocus) return false
+        val pkg = rootInActiveWindow?.packageName?.toString() ?: return false
+        return pkg == locusPackage()
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
-        if (event.packageName?.toString() != locusPackage() && event.packageName?.toString() != "com.android.permissioncontroller") return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val eventPackage = event.packageName?.toString()
+            // Our own overlay window also fires window-state events; reacting to it
+            // would hide the pill we just showed (show → own event → hide → flicker).
+            if (eventPackage != packageName) {
+                lastEventInLocus = eventPackage == locusPackage()
+                progressOverlay?.setVisible(locusInFront())
+            }
+        }
+        val eventPackage = event.packageName?.toString()
+        if (eventPackage != locusPackage() && eventPackage != "com.android.permissioncontroller") return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             event.className?.toString()?.let { cls ->
                 if (!cls.startsWith("android.") && cls != activeActivity) {
@@ -1424,6 +1448,7 @@ class LocusAutomationService : AccessibilityService() {
             overlay = ImportProgressOverlay(this, onStop = ::requestStop)
             progressOverlay = overlay
         }
+        overlay.setVisible(locusInFront())
         val (action, target, badge) = overlayDetail()
         // Bar counts completed work only, time-weighted: folder prep is fast, a file
         // import is slow (manual confirm), so a file costs FILE_TICKS folder ticks.
