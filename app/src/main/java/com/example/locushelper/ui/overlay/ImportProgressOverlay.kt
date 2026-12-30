@@ -26,6 +26,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -57,6 +58,8 @@ import com.example.locushelper.ui.theme.LocusHelperTheme
 
 enum class OverlayProgressStatus {
     RUNNING,
+    /** Paused on the user: manual import confirmation in Locus is required. */
+    WAITING,
     COMPLETED,
     WARNING,
 }
@@ -89,6 +92,7 @@ fun ImportProgressPill(
     val accentColor by animateColorAsState(
         targetValue = when (state.status) {
             OverlayProgressStatus.RUNNING -> Color(0xFF4ABFA9)
+            OverlayProgressStatus.WAITING -> Color(0xFF60A5FA)
             OverlayProgressStatus.COMPLETED -> Color(0xFF4ADE80)
             OverlayProgressStatus.WARNING -> Color(0xFFFBBF24)
         },
@@ -99,11 +103,13 @@ fun ImportProgressPill(
     val pillShape = RoundedCornerShape(18.dp)
 
     Surface(
+        // clip explicit: M3 Surface only clips content when shadowElevation > 0,
+        // and the 3dp bottom bar would poke past the rounded corners without it.
         modifier = modifier
-            .width(320.dp),
+            .width(320.dp)
+            .clip(pillShape),
         shape = pillShape,
         color = Color(0xF0121B1A),
-        shadowElevation = 10.dp,
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
     ) {
         Box {
@@ -114,23 +120,27 @@ fun ImportProgressPill(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(11.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accentColor.copy(alpha = 0.18f))
-                        .padding(horizontal = 9.dp, vertical = 5.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = state.badge ?: "${state.currentStep}/${state.totalSteps}",
-                        fontSize = 12.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = accentColor,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
-                    )
+                // No badge fallback to step ticks: weighted ticks (e.g. 20/20) would
+                // leak through at completion; every RUNNING state sets a real badge.
+                state.badge?.let { badgeText ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accentColor.copy(alpha = 0.18f))
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = badgeText,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentColor,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
+                    }
                 }
 
                 Column(
@@ -164,6 +174,14 @@ fun ImportProgressPill(
                             color = accentColor,
                             trackColor = Color.White.copy(alpha = 0.14f),
                             strokeWidth = 2.dp,
+                        )
+                    }
+                    OverlayProgressStatus.WAITING -> {
+                        Icon(
+                            imageVector = Icons.Rounded.TouchApp,
+                            contentDescription = "等待确认",
+                            tint = accentColor,
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                     OverlayProgressStatus.COMPLETED -> {

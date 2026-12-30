@@ -576,7 +576,20 @@ class LocusAutomationService : AccessibilityService() {
                 // Only recover while a known screen (map / My Library) is in the foreground.
                 val onKnownScreen = activeActivity.contains("MainActivity") ||
                     activeActivity.contains("MyLibrary")
-                if (now - pickTargetSince > 10_000 && pickRecovers < 2 && onKnownScreen) {
+                // Dead blank panel: the w5.q import window stays open with no picker
+                // title, no buttons, no fields (observed 12-30: the second import
+                // intent raced Locus's post-import teardown; its parse silently died
+                // and the dialog rendered empty forever). Recover by dismissing and
+                // re-sending the import intent.
+                val blankPanel = activeActivity == "w5.q" && ui.editFields.isEmpty() &&
+                    !ui.hasLabel(IMPORT_LABELS) && !ui.hasLabel(CANCEL_LABELS) &&
+                    !ui.hasTopTitle(PICKER_TITLES)
+                if (blankPanel && now - pickTargetSince > 15_000 && pickRecovers < 2) {
+                    pickRecovers++
+                    pickTargetSince = now
+                    pressBack("PICK_TARGET: blank import panel, recover attempt $pickRecovers")
+                    beginImport()
+                } else if (now - pickTargetSince > 10_000 && pickRecovers < 2 && onKnownScreen) {
                     pickRecovers++
                     pickTargetSince = now
                     pressBack("PICK_TARGET: no picker/import dialog, recover attempt $pickRecovers")
@@ -724,8 +737,13 @@ class LocusAutomationService : AccessibilityService() {
                 "rows=${ui.folderRows.map { it.second }}")
         }
         // The row may sit below the fold; page through the list before creating a duplicate.
-        if (tryScrollForMissing(ui, targetName)) return
         val createKey = (crumbs + targetName).joinToString("/")
+        // A just-created folder lands at the top; sweep up FIRST even when the list
+        // is already there, then down, then up (user request 12-30). The up→down→up
+        // cycle covers both refresh behaviors observed: sometimes the row appears
+        // on the top rubber-band alone, sometimes only after the list re-queries
+        // on a real scroll, and then the final up phase brings the top back in view.
+        if (tryScrollForMissing(ui, targetName, fullSweep = createKey in createdAtMs)) return
         val lastCreate = createdAtMs[createKey] ?: 0L
         if (createKey in createdAtMs) {
             if (SystemClock.elapsedRealtime() - lastCreate < 15000) return
@@ -1079,8 +1097,10 @@ class LocusAutomationService : AccessibilityService() {
     // its old scroll offset, so the row is invisible above the viewport), phase 1
     // pages down, phase 2 pages up again as fallback. True while the search is still
     // running; false when exhausted so a truly absent folder falls through to creation.
-    private fun tryScrollForMissing(ui: UiSnapshot, targetName: String): Boolean {
-        if (libAtTop && libScrollPhase == 0) libScrollPhase = 1
+    private fun tryScrollForMissing(ui: UiSnapshot, targetName: String, fullSweep: Boolean = false): Boolean {
+        // fullSweep runs phase 0 even at a confirmed top, so a fresh row at the top
+        // gets the up-swipe kick; normal searches skip it (fresh relaunch opens at top).
+        if (!fullSweep && libAtTop && libScrollPhase == 0) libScrollPhase = 1
         if (libScrollPhase > 2) return false
         val rowsSig = ui.folderRows.joinToString(",") { it.second }
         val moved = libScrolls > 0 && rowsSig != libRowsSig
@@ -1103,12 +1123,12 @@ class LocusAutomationService : AccessibilityService() {
         val scrollable = ui.filter { it.isScrollable }.firstOrNull() ?: return false
         val now = SystemClock.elapsedRealtime()
         if (now - lastScrollAt < 450) return true
-        val action = if (libScrollPhase == 1) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-        else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        if (!scrollable.performAction(action)) {
-            // At the list end the action fails outright; move to the next phase
-            // instead of aborting (a forward abort skipped the upward search and
-            // triggered a duplicate create for a folder sitting above the viewport).
+        if (gestureInFlight) return true
+        if (!gestureListScroll(scrollable, forward = libScrollPhase == 1)) {
+            // Unusable scrollable (degenerate/empty view, e.g. a just-created empty
+            // folder): stop scanning this direction so the caller can proceed to
+            // creation. Waiting here would loop forever (observed 12-30: stuck in
+            // LIB_PREP until the 120s timeout).
             if (libScrollPhase != 1) libAtTop = true
             libScrollPhase++
             libScrolls = 0
@@ -1120,6 +1140,49 @@ class LocusAutomationService : AccessibilityService() {
         lastScrollAt = now
         Log.d(TAG, "'$targetName' not visible, scrolling library list (phase $libScrollPhase, $libScrolls)")
         return true
+    }
+
+    /** Touch swipe on the list. Unlike ACTION_SCROLL_FORWARD/BACKWARD, a real
+     *  gesture forces Locus's list to re-query: right after a folder is created the
+     *  row is missing from the rendered list and ONLY a touch scroll makes it
+     *  appear (observed 12-30: semantic scrolls scanned the full list twice, the
+     *  row stayed invisible, the run failed with 无法创建文件夹 even though Locus
+     *  had created the folder). */
+    private fun gestureListScroll(scrollable: AccessibilityNodeInfo, forward: Boolean): Boolean {
+        if (gestureInFlight) return false
+        val b = scrollable.boundsInScreen()
+        if (b.isEmpty || b.height() < 200) return false
+        val frame = windowFrame()
+        val x = b.exactCenterX().coerceIn(frame.left.toFloat(), (frame.right - 1).toFloat())
+        val yTop = (b.top + b.height() * 0.35f)
+            .coerceIn(frame.top.toFloat(), (frame.bottom - 1).toFloat())
+        val yBottom = (b.top + b.height() * 0.75f)
+            .coerceIn(frame.top.toFloat(), (frame.bottom - 1).toFloat())
+        val path = Path().apply {
+            if (forward) {
+                moveTo(x, yBottom); lineTo(x, yTop)
+            } else {
+                moveTo(x, yTop); lineTo(x, yBottom)
+            }
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 250))
+            .build()
+        val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                gestureInFlight = false
+            }
+
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                gestureInFlight = false
+            }
+        }, gestureCallbackHandler)
+        if (dispatched) {
+            gestureInFlight = true
+            handler.postDelayed({ gestureInFlight = false }, 900)
+            Log.d(TAG, "gesture list scroll ${if (forward) "down" else "up"}")
+        }
+        return dispatched
     }
 
     private fun scrollListDown(ui: UiSnapshot): Boolean {
@@ -1298,38 +1361,40 @@ class LocusAutomationService : AccessibilityService() {
 
     private fun fail(message: String) {
         Log.w(TAG, "failed: $message")
-        progressOverlay?.finish(success = false, message = message)
+        // Timeout messages already carry 停在 $state; add it to every other path.
+        val withState = if (message.contains("停在")) message else "$message（停在 $state）"
+        progressOverlay?.finish(success = false, message = withState)
         state = State.DONE
         configured = false
     }
 
     /** Pill content: small action label + prominent target name (new_design.md). */
     private fun overlayDetail(): Triple<String, String, String?> = when (state) {
-        State.START -> Triple("正在启动导入", parentFolder, null)
+        State.START -> Triple("正在启动导入", parentFolder, "文件夹 0/$folderCount")
         State.LIB_PREP -> Triple(
             "正在检查库文件夹",
             targetPath.getOrNull(libPrepLevel) ?: targetPath.lastOrNull() ?: parentFolder,
-            "文件夹 ${folderCount - createQueue.size}/${folderCount}",
+            "文件夹 ${foldersDone + 1}/$folderCount",
         )
         State.LIB_CREATE -> Triple(
             "正在创建文件夹",
             createName,
-            "文件夹 ${folderCount - createQueue.size}/${folderCount}",
+            "文件夹 ${foldersDone + 1}/$folderCount",
         )
         State.LIB_AFTER_CREATE -> Triple(
             "正在保存文件夹",
             createName,
-            "文件夹 ${folderCount - createQueue.size}/${folderCount}",
+            "文件夹 ${foldersDone + 1}/$folderCount",
         )
         State.PICK_TARGET -> Triple(
             "正在选择目标文件夹",
             targetPath.lastOrNull() ?: parentFolder,
-            null,
+            "文件 ${gpxIndex + 1}/${gpxPaths.size}",
         )
         State.WAIT_IMPORT -> Triple(
-            "等待手动确认导入",
+            if (autoConfirmEnabled()) "自动确认中…" else "等你点「导入」",
             gpxPath.substringAfterLast('/').removeSuffix(".gpx"),
-            null,
+            "文件 ${gpxIndex + 1}/${gpxPaths.size}",
         )
         State.DONE -> Triple("流程结束", "", null)
     }
@@ -1349,23 +1414,29 @@ class LocusAutomationService : AccessibilityService() {
             progressOverlay = overlay
         }
         val (action, target, badge) = overlayDetail()
-        // Bar tracks the whole task in units of (folders + files) so it never moves
-        // backward across the folder-prep -> import phase boundary.
-        val inFolderPhase = state == State.LIB_PREP || state == State.LIB_CREATE ||
-            state == State.LIB_AFTER_CREATE
-        val folderUnitsDone = if (inFolderPhase) {
-            (folderCount - createQueue.size - 1).coerceAtLeast(0)
-        } else folderCount
-        val currentStep = folderUnitsDone + gpxIndex + 1
+        // Bar counts completed work only, time-weighted: folder prep is fast, a file
+        // import is slow (manual confirm), so a file costs FILE_TICKS folder ticks.
+        // Keeps one continuous bar across the folder-prep -> import phase boundary.
+        val currentStep = foldersDone * FOLDER_TICKS + gpxIndex * FILE_TICKS
+        val totalSteps = folderCount * FOLDER_TICKS + gpxPaths.size * FILE_TICKS
+        val waitingManual = state == State.WAIT_IMPORT && !autoConfirmEnabled()
         overlay.update(
-            OverlayProgressStatus.RUNNING,
+            if (waitingManual) OverlayProgressStatus.WAITING else OverlayProgressStatus.RUNNING,
             currentStep,
-            folderCount + gpxPaths.size,
+            totalSteps,
             action,
             target,
             badge,
         )
     }
+
+    /** Folders fully created; the in-progress folder is not counted. */
+    private val foldersDone: Int
+        get() = if (state == State.LIB_PREP || state == State.LIB_CREATE ||
+            state == State.LIB_AFTER_CREATE
+        ) {
+            (folderCount - createQueue.size - 1).coerceAtLeast(0)
+        } else folderCount
 
     private fun autoConfirmEnabled(): Boolean =
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_AUTO_CONFIRM, false) ||
@@ -1394,6 +1465,9 @@ class LocusAutomationService : AccessibilityService() {
         /** Manual import confirmation ceiling; the 120s per-file budget does not run
          *  while the user is deciding (AGENTS.md keeps the native confirm step). */
         private const val MANUAL_CONFIRM_TIMEOUT_MS = 600_000L
+        /** Overlay bar weights: a file import is worth 4 fast folder creations. */
+        private const val FOLDER_TICKS = 1
+        private const val FILE_TICKS = 4
         private const val CLICK_COOLDOWN_MS = 750L
         private const val MAX_LIST_SCROLLS = 12
 
