@@ -249,7 +249,7 @@ fun ReviewScreen(
 
             items(state.review.groups, key = { it.id }) { group ->
                 val card = remember(group) { group.toRouteCardUi() }
-                var expanded by remember(group.id) { mutableStateOf(group.points.size <= 5) }
+                var expanded by remember(group.id) { mutableStateOf(false) }
                 RouteGroupRichCard(
                     item = card,
                     isExpanded = expanded,
