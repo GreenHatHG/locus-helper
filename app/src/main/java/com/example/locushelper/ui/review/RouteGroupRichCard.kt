@@ -77,17 +77,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.GeoPoint
+import com.example.locushelper.data.stats.RouteShapeAnalyzer
 import com.example.locushelper.data.stats.RouteStatsCalculator
 import com.example.locushelper.ui.theme.LocusTheme
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.abs
-import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
 
 /**
  * Rich route-group card (new_design.md): track-shape thumbnail + 2x2 metrics in the
@@ -135,27 +133,10 @@ fun downsampleIndices(size: Int, maxPoints: Int): List<Int> {
     return List(maxPoints) { i -> (i * step).toInt().coerceIn(0, size - 1) }
 }
 
-/** Start of the first line vs end of the last line: < 200 m apart means a loop. */
-private const val LOOP_THRESHOLD_M = 200.0
-
-fun routeTypeLabel(lines: List<GeoObject>): String? {
-    val first = lines.firstOrNull()?.let(::linePoints)?.firstOrNull() ?: return null
-    val last = lines.lastOrNull()?.let(::linePoints)?.lastOrNull() ?: return null
-    return if (haversineM(first, last) < LOOP_THRESHOLD_M) "环线" else "穿越"
-}
-
 private fun linePoints(line: GeoObject): List<GeoPoint> = when (line) {
     is GeoObject.Track -> line.segments.flatMap { it.points }
     is GeoObject.Route -> line.points
     is GeoObject.Waypoint -> emptyList()
-}
-
-private fun haversineM(a: GeoPoint, b: GeoPoint): Double {
-    val dLat = Math.toRadians(b.lat - a.lat)
-    val dLon = Math.toRadians(b.lon - a.lon)
-    val h = sin(dLat / 2) * sin(dLat / 2) +
-        cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLon / 2) * sin(dLon / 2)
-    return 2 * 6371000.0 * asin(sqrt(h))
 }
 
 /** Projects a review group into the rich card state; pure and cheap (downsampled). */
@@ -165,7 +146,7 @@ fun ReviewState.GroupUi.toRouteCardUi(): RouteCardUi {
     return RouteCardUi(
         id = id,
         title = name.ifBlank { "未命名路线" },
-        routeTypeLabel = routeTypeLabel(lines),
+        routeTypeLabel = shape?.let(RouteShapeAnalyzer::displayLabel),
         trackFiles = lines.mapIndexed { index, line ->
             val s = RouteStatsCalculator.calculate(listOf(line))
             TrackFileItemUi(
