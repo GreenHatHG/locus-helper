@@ -28,6 +28,28 @@ android {
     buildFeatures {
         compose = true
     }
+
+    signingConfigs {
+        // Personal sideload builds: sign releases with the local debug keystore.
+        create("local") {
+            val ks = File(System.getProperty("user.home"), ".android/debug.keystore")
+            if (ks.exists()) {
+                storeFile = ks
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (File(System.getProperty("user.home"), ".android/debug.keystore").exists()) {
+                signingConfig = signingConfigs.getByName("local")
+            }
+        }
+    }
 }
 
 // Hilt 2.61's bundled kotlin-metadata-jvm cannot read Kotlin 2.5.0 metadata yet
