@@ -98,12 +98,17 @@ fun HomeScreen(
                         text = when {
                             state.preparing -> "解析中…"
                             state.hasParsedFiles && state.hasPendingFiles -> "解析新文件"
+                            state.hasParsedFiles -> "继续整理（${state.files.size} 个文件）"
                             else -> "解析并整理（${state.files.size} 个文件）"
                         },
-                        enabled = state.hasPendingFiles && !state.preparing,
+                        enabled = (state.hasPendingFiles || state.hasParsedFiles) && !state.preparing,
                         onClick = {
-                            awaitingParse = true
-                            viewModel.parsePendingFiles()
+                            if (state.hasPendingFiles) {
+                                awaitingParse = true
+                                viewModel.parsePendingFiles()
+                            } else {
+                                onStartReview()
+                            }
                         },
                         trailingIcon = Icons.AutoMirrored.Rounded.ArrowForward,
                     )
