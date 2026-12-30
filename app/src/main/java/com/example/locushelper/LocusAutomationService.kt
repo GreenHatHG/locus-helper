@@ -1359,6 +1359,17 @@ class LocusAutomationService : AccessibilityService() {
         return dispatched
     }
 
+    /** Stop button on the progress pill: halt the state machine, send no further
+     *  files. A GPX already handed to Locus may still open its native import
+     *  dialog; the user cancels it there. */
+    private fun requestStop() {
+        if (!configured) return
+        Log.i(TAG, "user stop at $state (file ${gpxIndex + 1}/${gpxPaths.size})")
+        configured = false
+        state = State.DONE
+        progressOverlay?.stop("已处理 $gpxIndex/${gpxPaths.size} 个文件")
+    }
+
     private fun fail(message: String) {
         Log.w(TAG, "failed: $message")
         // Timeout messages already carry 停在 $state; add it to every other path.
@@ -1410,7 +1421,7 @@ class LocusAutomationService : AccessibilityService() {
         lastProgressRefreshAt = now
         var overlay = progressOverlay
         if (overlay == null) {
-            overlay = ImportProgressOverlay(this)
+            overlay = ImportProgressOverlay(this, onStop = ::requestStop)
             progressOverlay = overlay
         }
         val (action, target, badge) = overlayDetail()

@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,12 +58,17 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.locushelper.ui.theme.LocusHelperTheme
 
+/** Shared red of the pill's stop button and stopped-state icon. */
+private val STOP_COLOR = Color(0xFFEF4444)
+
 enum class OverlayProgressStatus {
     RUNNING,
     /** Paused on the user: manual import confirmation in Locus is required. */
     WAITING,
     COMPLETED,
     WARNING,
+    /** Halted from the pill's stop button; no further files are sent. */
+    STOPPED,
 }
 
 data class OverlayProgressUiState(
@@ -78,6 +85,7 @@ data class OverlayProgressUiState(
 fun ImportProgressPill(
     state: OverlayProgressUiState,
     modifier: Modifier = Modifier,
+    onStop: (() -> Unit)? = null,
 ) {
     val rawProgress = if (state.totalSteps > 0) {
         (state.currentStep.toFloat() / state.totalSteps).coerceIn(0f, 1f)
@@ -95,6 +103,7 @@ fun ImportProgressPill(
             OverlayProgressStatus.WAITING -> Color(0xFF60A5FA)
             OverlayProgressStatus.COMPLETED -> Color(0xFF4ADE80)
             OverlayProgressStatus.WARNING -> Color(0xFFFBBF24)
+            OverlayProgressStatus.STOPPED -> STOP_COLOR
         },
         label = "overlay_accent",
     )
@@ -200,6 +209,44 @@ fun ImportProgressPill(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                    OverlayProgressStatus.STOPPED -> {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = "已停止",
+                            tint = STOP_COLOR,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+
+                // Only shown while the automation is live; touches elsewhere on the
+                // pill stay unconsumed and fall through to the window below (Locus).
+                if (onStop != null && (state.status == OverlayProgressStatus.RUNNING ||
+                    state.status == OverlayProgressStatus.WAITING)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(STOP_COLOR)
+                            .clickable(onClick = onStop)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Stop,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "停止",
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
+                    }
                 }
             }
 
@@ -228,7 +275,10 @@ fun ImportProgressPill(
  * touch events pass through. Compose in a service window needs its own lifecycle +
  * saved-state owners, provided by [OverlayLifecycleOwner].
  */
-class ImportProgressOverlay(private val context: Context) {
+class ImportProgressOverlay(
+    private val context: Context,
+    private val onStop: (() -> Unit)? = null,
+) {
 
     private val handler = Handler(Looper.getMainLooper())
     private val windowManager = context.getSystemService(WindowManager::class.java)
@@ -244,7 +294,7 @@ class ImportProgressOverlay(private val context: Context) {
         setViewTreeSavedStateRegistryOwner(lifecycleOwner)
         setContent {
             LocusHelperTheme {
-                ImportProgressPill(state)
+                ImportProgressPill(state, onStop = onStop)
             }
         }
     }
@@ -275,6 +325,18 @@ class ImportProgressOverlay(private val context: Context) {
         handler.postDelayed(hideRunnable, if (success) 1500L else 5000L)
     }
 
+    /** User-requested stop: neutral gray readout, then auto-hide. */
+    fun stop(message: String) {
+        update(
+            OverlayProgressStatus.STOPPED,
+            state.currentStep,
+            state.totalSteps,
+            "已停止导入",
+            message,
+        )
+        handler.postDelayed(hideRunnable, 4000L)
+    }
+
     fun hideNow() {
         handler.removeCallbacks(hideRunnable)
         remove()
@@ -300,8 +362,9 @@ class ImportProgressOverlay(private val context: Context) {
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        // Touchable so the stop button works; the rest of the pill must stay
+        // non-clickable in Compose, then taps fall through to Locus below.
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-            WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT,
     ).apply {
