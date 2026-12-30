@@ -68,6 +68,7 @@ class KmlParser(private val sourceName: String) {
     /** Document <name> may come after its children (like Folder), so collect first. */
     private fun parseDocument(parser: XmlPullParser, out: MutableList<GeoObject>) {
         var name: String? = null
+        var trackId: String? = null
         val mine = mutableListOf<GeoObject>()
 
         var event = parser.next()
@@ -75,13 +76,49 @@ class KmlParser(private val sourceName: String) {
             if (event == XmlPullParser.START_TAG) {
                 when (parser.name) {
                     "name" -> name = parser.nextTextOrNull()
+                    "ExtendedData" -> trackId = parseDocumentExtendedData(parser) ?: trackId
                     else -> dispatchContainerChild(parser, mine)
                 }
             }
             event = parser.next()
         }
-        out += mine
+        out += if (trackId == null) {
+            mine
+        } else {
+            mine.map { obj ->
+                if (obj is GeoObject.Track && obj.trackId == null) obj.copy(trackId = trackId) else obj
+            }
+        }
         if (documentName == null) documentName = name
+    }
+
+    /** 2bulu puts the source track id at Document level: ExtendedData/Data[@name=TrackId]/value. */
+    private fun parseDocumentExtendedData(parser: XmlPullParser): String? {
+        var trackId: String? = null
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.name == "ExtendedData")) {
+            if (event == XmlPullParser.START_TAG && parser.name == "Data" &&
+                parser.getAttributeValue(null, "name") == "TrackId"
+            ) {
+                trackId = readDataValue(parser)
+            } else if (event == XmlPullParser.START_TAG) {
+                skipSubtree(parser)
+            }
+            event = parser.next()
+        }
+        return trackId
+    }
+
+    private fun readDataValue(parser: XmlPullParser): String? {
+        var value: String? = null
+        var event = parser.next()
+        while (!(event == XmlPullParser.END_TAG && parser.name == "Data")) {
+            if (event == XmlPullParser.START_TAG && parser.name == "value") {
+                value = parser.nextTextOrNull()
+            }
+            event = parser.next()
+        }
+        return value?.trim()?.takeIf { it.isNotEmpty() }
     }
 
     /**

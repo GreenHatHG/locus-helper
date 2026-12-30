@@ -38,6 +38,8 @@ sealed interface GeoObject {
         override val name: String?,
         val segments: List<TrackSegment>,
         override val folderPath: List<String> = emptyList(),
+        /** 2bulu track id from KML Document-level ExtendedData; drives the trk link. */
+        val trackId: String? = null,
     ) : GeoObject
 }
 
@@ -50,4 +52,10 @@ data class GeoFile(
     val documentName: String? = null,
     /** Non-fatal issues (unknown elements, unparsable fields). Content is kept, problem is reported. */
     val warnings: List<String> = emptyList(),
+    /** Non-KML resource entries of a KMZ (photos etc.), entry name → bytes. Kept so
+     *  point exports can re-package them; empty for GPX sources. */
+    val attachments: Map<String, ByteArray> = emptyMap(),
+    /** Original bytes of the (single) inner doc.kml of a KMZ. Point exports prefer
+     *  passing this through verbatim over re-serializing the IR; null otherwise. */
+    val rawKml: ByteArray? = null,
 )

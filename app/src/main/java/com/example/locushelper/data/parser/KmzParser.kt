@@ -9,8 +9,9 @@ import java.util.zip.ZipInputStream
  * Unwraps a KMZ (ZIP) container and parses every inner .kml through [KmlParser].
  *
  * Per AGENTS.md: the main KML and any other KML files are all parsed (entries are
- * distinct files, so no object is parsed twice); non-KML resources (icons, images)
- * are not decoded but counted and reported via warnings so nothing is silently lost.
+ * distinct files, so no object is parsed twice); non-KML resources (photos, icons)
+ * are kept byte-identical in [GeoFile.attachments] so point exports can re-package
+ * them; the count is reported via warnings.
  */
 class KmzParser(private val sourceName: String) {
 
@@ -19,7 +20,8 @@ class KmzParser(private val sourceName: String) {
         val warnings = mutableListOf<String>()
         var documentName: String? = null
         var kmlCount = 0
-        var resourceCount = 0
+        var firstKmlBytes: ByteArray? = null
+        val attachments = mutableMapOf<String, ByteArray>()
 
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {
@@ -27,27 +29,31 @@ class KmzParser(private val sourceName: String) {
                 if (!entry.isDirectory) {
                     if (entry.name.endsWith(".kml", ignoreCase = true)) {
                         kmlCount++
+                        val kmlBytes = zip.readBytes()
+                        if (firstKmlBytes == null) firstKmlBytes = kmlBytes
                         val inner = KmlParser("${sourceName}!/${entry.name}")
-                            .parse(String(zip.readBytes(), Charsets.UTF_8).reader())
+                            .parse(String(kmlBytes, Charsets.UTF_8).reader())
                         objects += inner.objects
                         warnings += inner.warnings.map { "[${entry.name}] $it" }
                         if (documentName == null) documentName = inner.documentName
                     } else {
-                        resourceCount++
+                        attachments[entry.name] = zip.readBytes()
                     }
                 }
                 zip.closeEntry()
             }
         }
         if (kmlCount == 0) throw ParseException("KMZ contains no .kml file")
-        if (resourceCount > 0) {
-            warnings += "skipped $resourceCount non-KML resource file(s) in KMZ"
+        if (attachments.isNotEmpty()) {
+            warnings += "kept ${attachments.size} non-KML resource file(s) as attachments"
         }
         return GeoFile(
             sourceName = sourceName,
             objects = objects,
             documentName = documentName,
             warnings = warnings.toList(),
+            attachments = attachments,
+            rawKml = if (kmlCount == 1) firstKmlBytes else null,
         )
     }
 }

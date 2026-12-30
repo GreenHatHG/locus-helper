@@ -202,3 +202,51 @@ class KmlParserTest {
         }
     }
 }
+
+private const val TWOBLU_DOC = """
+    <Document id="TbuluKmlVersion2">
+      <name><![CDATA[2025-12-18 07:31南宁红房子]]></name>
+      <ExtendedData>
+        <Data name="TrackId"><value>76302064</value></Data>
+        <Data name="TrackTypeId"><value>8</value></Data>
+      </ExtendedData>
+      <Placemark><name>轨迹片段1</name>
+        <gx:Track xmlns:gx="http://www.google.com/kml/ext/2.2">
+          <gx:coord>121.0 25.0 10.0</gx:coord><when>2025-12-17T23:31:58Z</when>
+        </gx:Track>
+      </Placemark>
+    </Document>
+"""
+
+class KmlTwoBuluTest {
+
+    private fun parse(kml: String) =
+        KmlParser("test.kml").parse(StringReader("""<kml xmlns="http://www.opengis.net/kml/2.2">$kml</kml>"""))
+
+    @Test
+    fun `document-level TrackId is attached to track objects`() {
+        val file = parse(TWOBLU_DOC)
+
+        val track = file.objects.single() as GeoObject.Track
+        assertEquals("76302064", track.trackId)
+        assertEquals("2025-12-18 07:31南宁红房子", file.documentName)
+    }
+
+    @Test
+    fun `kml without ExtendedData leaves trackId null`() {
+        val file = parse(
+            """
+            <Document>
+              <Placemark><name>轨迹片段1</name>
+                <gx:Track xmlns:gx="http://www.google.com/kml/ext/2.2">
+                  <gx:coord>121.0 25.0</gx:coord><when>2025-12-17T23:31:58Z</when>
+                </gx:Track>
+              </Placemark>
+            </Document>
+            """.trimIndent(),
+        )
+
+        val track = file.objects.single() as GeoObject.Track
+        assertNull(track.trackId)
+    }
+}

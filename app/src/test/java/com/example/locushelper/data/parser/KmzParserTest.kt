@@ -52,11 +52,13 @@ class KmzParserTest {
     }
 
     @Test
-    fun `non-kml resources are counted and reported`() {
+    fun `non-kml resources are kept as attachments and counted`() {
         val file = KmzParser("test.kmz")
             .parse(kmz("doc.kml" to pointKml, "files/icon.png" to "fakepng", "files/img.jpg" to "x"))
 
         assertEquals(1, file.objects.size)
+        assertEquals(listOf("files/icon.png", "files/img.jpg"), file.attachments.keys.toList())
+        assertEquals("fakepng", file.attachments["files/icon.png"]!!.decodeToString())
         assertTrue(file.warnings.single().contains("2 non-KML resource file(s)"))
     }
 
