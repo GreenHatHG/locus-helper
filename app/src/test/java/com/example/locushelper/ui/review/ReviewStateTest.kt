@@ -4,6 +4,7 @@ import com.example.locushelper.data.classifier.Classifier
 import com.example.locushelper.data.model.GeoPoint
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.TrackSegment
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -106,5 +107,27 @@ class ReviewStateTest {
         val same = state.unassign("a.kml#1", start)
         assertEquals(1, same.groups[0].points.size)
         assertTrue(start !in same.unassigned)
+    }
+
+    @Test
+    fun `toClassification keeps rawKml and attachments for the point kmz passthrough`() {
+        // Without this, KMZ sources degrade to plain GPX point files on the device,
+        // where export runs through review.toClassification(), not classify() directly.
+        val raw = "<kml>doc</kml>".toByteArray()
+        val att = mapOf("files/a.jpg" to "jpeg".toByteArray())
+        val state = ReviewState.fromClassification(
+            Classifier.Classification(
+                groups = listOf(
+                    Classifier.RouteGroup(
+                        id = "t.kmz#0", name = "北线", lines = listOf(trk("北线轨迹")),
+                        points = listOf(wp("起点")), folderPath = emptyList(),
+                        sourceName = "t.kmz", attachments = att, rawKml = raw,
+                    ),
+                ),
+            ),
+        )
+        val back = state.toClassification().groups[0]
+        assertArrayEquals(raw, back.rawKml)
+        assertEquals(att, back.attachments)
     }
 }
