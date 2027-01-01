@@ -48,12 +48,16 @@ class ImportViewModel @Inject constructor(
 
     /** Selection stage only: list the files, do not read or parse them yet. */
     fun onFilesSelected(uris: List<Uri>) {
-        val newUris = uris.filter { uri -> _state.value.files.none { it.uri == uri } }
-        if (newUris.isEmpty()) return
-        // Fresh batch only: clearing here would also delete exports still referenced
-        // by already-parsed files when the user just adds more files.
-        if (_state.value.files.isEmpty()) preparer.clearStaleImports()
-        _state.update { it.copy(files = it.files + newUris.map(preparer::register)) }
+        viewModelScope.launch {
+            val currentUris = _state.value.files.mapTo(mutableSetOf()) { it.uri }
+            val newUris = uris.filter { currentUris.add(it) }
+            if (newUris.isEmpty()) return@launch
+            val registered = withContext(Dispatchers.IO) {
+                if (_state.value.files.isEmpty()) preparer.clearStaleImports()
+                newUris.map(preparer::register)
+            }
+            _state.update { it.copy(files = it.files + registered) }
+        }
     }
 
     /** Parses every registered-but-unparsed file, then rebuilds the classification. */
@@ -72,9 +76,14 @@ class ImportViewModel @Inject constructor(
             }
             val parsed = _state.value.files
                 .mapNotNull { (it.status as? GpxImportPreparer.FileStatus.Parsed)?.geoFile }
-            val classification = Classifier().classify(parsed)
+            val classification = withContext(Dispatchers.Default) {
+                Classifier().classify(parsed)
+            }
+            val review = withContext(Dispatchers.Default) {
+                ReviewState.fromClassification(classification)
+            }
             _state.update {
-                it.copy(preparing = false, review = ReviewState.fromClassification(classification))
+                it.copy(preparing = false, review = review)
             }
         }
     }
@@ -118,11 +127,12 @@ class ImportViewModel @Inject constructor(
         if (current.exporting || !current.hasParsedFiles) return
         viewModelScope.launch {
             _state.update { it.copy(exporting = true, exported = emptyList(), exportErrors = emptyList()) }
-            val classification = current.review.toClassification()
-                .let(::onlySelected)
-            // Blank input falls back to the default parent folder, not an empty name.
             val parent = current.parentFolder.trim().ifBlank { GroupExporter.DEFAULT_PARENT_FOLDER }
             val result = withContext(Dispatchers.IO) {
+                val selectedIds = current.review.selectedGroups.map { it.id }.toSet()
+                val classification = current.review.toClassification().let { value ->
+                    Classifier.Classification(groups = value.groups.filter { it.id in selectedIds })
+                }
                 exporter.export(classification, outputDir, parentFolder = parent)
             }
             _state.update {
