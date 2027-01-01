@@ -285,12 +285,15 @@ class ImportProgressOverlay(
     private var lifecycleOwner: OverlayLifecycleOwner? = null
     private var added = false
     private var visible = true
+    /** finish/stop reached; window events must not resurrect the pill. */
+    private var terminal = false
     private var state by mutableStateOf(
         OverlayProgressUiState(0, 0, "准备中", ""),
     )
 
     fun setVisible(visible: Boolean) {
         if (this.visible == visible) return
+        if (visible && terminal) return
         this.visible = visible
         if (visible) {
             show()
@@ -308,6 +311,7 @@ class ImportProgressOverlay(
         badge: String? = null,
     ) {
         handler.removeCallbacks(hideRunnable)
+        terminal = false
         state = OverlayProgressUiState(currentStep, totalSteps, actionLabel, targetName, status, badge)
         if (visible) show()
     }
@@ -323,6 +327,7 @@ class ImportProgressOverlay(
             message,
         )
         handler.postDelayed(hideRunnable, if (success) 1500L else 5000L)
+        terminal = true
     }
 
     /** User-requested stop: neutral gray readout, then auto-hide. */
@@ -335,6 +340,7 @@ class ImportProgressOverlay(
             message,
         )
         handler.postDelayed(hideRunnable, 4000L)
+        terminal = true
     }
 
     fun hideNow() {
@@ -378,6 +384,18 @@ class ImportProgressOverlay(
 
     private var view: androidx.compose.ui.platform.ComposeView? = null
 
+    /** Current IME height in px, or null when the keyboard is closed. The IME
+     *  window (layer 21) sits above TYPE_ACCESSIBILITY_OVERLAY (layer 20), so a
+     *  bottom-anchored pill is covered by the keyboard unless raised. */
+    private var imeTop: Int? = null
+
+    fun setImeTop(topFromBottom: Int?) {
+        if (imeTop == topFromBottom) return
+        imeTop = topFromBottom
+        val v = view ?: return
+        runCatching { windowManager.updateViewLayout(v, layoutParams()) }
+    }
+
     private fun layoutParams() = WindowManager.LayoutParams(
         WindowManager.LayoutParams.WRAP_CONTENT,
         WindowManager.LayoutParams.WRAP_CONTENT,
@@ -390,7 +408,9 @@ class ImportProgressOverlay(
     ).apply {
         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         // Dock above Locus's bottom button bar + system nav bar; tune 88f~104f as needed.
-        y = (96f * context.resources.displayMetrics.density).toInt()
+        y = (96f * context.resources.displayMetrics.density).toInt() +
+            // While the IME is up, dock just above the keyboard instead.
+            (imeTop?.let { it + (8f * context.resources.displayMetrics.density).toInt() } ?: 0)
     }
 
     private class OverlayLifecycleOwner : LifecycleOwner, SavedStateRegistryOwner,

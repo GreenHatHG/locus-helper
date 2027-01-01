@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import com.example.locushelper.ui.overlay.ImportProgressOverlay
 import com.example.locushelper.ui.overlay.OverlayProgressStatus
 import locus.api.android.utils.LocusUtils
@@ -324,19 +325,68 @@ class LocusAutomationService : AccessibilityService() {
      *  own background teardown/relaunch events from re-showing the pill. */
     private fun locusInFront(): Boolean {
         if (!lastEventInLocus) return false
+        // While the IME is focused (folder-name typing), Locus is still the app in front.
+        if (runCatching {
+            windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.isFocused }
+        }.getOrDefault(false)) return true
         val pkg = rootInActiveWindow?.packageName?.toString() ?: return false
-        return pkg == locusPackage()
+        if (pkg == locusPackage()) return true
+        // Name check only as fallback; many keyboards (cyime, Sogou) don't say "inputmethod".
+        return pkg.contains("inputmethod") || pkg == currentImePackage()
     }
+
+    /** IME detection by window type matched via the event's window id; IME windows
+     *  often expose no root node, so package matching alone is unreliable. Real-device
+     *  IMEs like com.cyletix.cyime carry no "inputmethod" in the package name, so also
+     *  compare against the IME selected in system settings. */
+    private fun isImeEvent(event: AccessibilityEvent): Boolean {
+        val pkg = event.packageName?.toString() ?: return false
+        if (pkg.contains("inputmethod")) return true
+        if (pkg == currentImePackage()) return true
+        return runCatching {
+            windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && it.id == event.windowId }
+        }.getOrDefault(false)
+    }
+
+    /** Package of the IME selected in system settings ("pkg/service" → "pkg"). */
+    private fun currentImePackage(): String? = runCatching {
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.substringBefore('/')
+    }.getOrNull()
+
+    /** Top edge of the visible IME measured from screen bottom, or null if closed.
+     *  Only windows with non-empty bounds count: a dismissed IME can linger in the
+     *  window list with zero-height bounds and would otherwise pin the pill up. IMEs
+     *  that expose no accessibility window fall back to the focused root's bounds. */
+    private fun imeHeight(): Int? = runCatching {
+        val rect = Rect()
+        val win = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        if (win != null) {
+            win.getBoundsInScreen(rect)
+            if (!rect.isEmpty) return@runCatching resources.displayMetrics.heightPixels - rect.top
+        }
+        val root = rootInActiveWindow
+        if (root?.packageName?.toString() == currentImePackage()) {
+            root.getBoundsInScreen(rect)
+            if (!rect.isEmpty && rect.height() <= resources.displayMetrics.heightPixels / 2) {
+                return@runCatching resources.displayMetrics.heightPixels - rect.top
+            }
+        }
+        null
+    }.getOrNull()
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val eventPackage = event.packageName?.toString()
             // Our own overlay window also fires window-state events; reacting to it
             // would hide the pill we just showed (show → own event → hide → flicker).
-            if (eventPackage != packageName) {
+            if (eventPackage != packageName && !isImeEvent(event)) {
                 lastEventInLocus = eventPackage == locusPackage()
-                progressOverlay?.setVisible(locusInFront())
+                // Terminal pill is auto-hidden by finish/stop; a window event here
+                // would resurrect it with no way to dismiss (no stop button).
+                if (state != State.DONE) progressOverlay?.setVisible(locusInFront())
             }
+            if (state != State.DONE) progressOverlay?.setImeTop(imeHeight())
         }
         val eventPackage = event.packageName?.toString()
         if (eventPackage != locusPackage() && eventPackage != "com.android.permissioncontroller") return
@@ -1449,6 +1499,9 @@ class LocusAutomationService : AccessibilityService() {
             progressOverlay = overlay
         }
         overlay.setVisible(locusInFront())
+        // The IME often opens without a TYPE_WINDOW_STATE_CHANGED event, so the
+        // event path alone leaves the pill under the keyboard. Re-check here each tick.
+        overlay.setImeTop(imeHeight())
         val (action, target, badge) = overlayDetail()
         // Bar counts completed work only, time-weighted: folder prep is fast, a file
         // import is slow (manual confirm), so a file costs FILE_TICKS folder ticks.
@@ -1466,13 +1519,15 @@ class LocusAutomationService : AccessibilityService() {
         )
     }
 
-    /** Folders fully created; the in-progress folder is not counted. */
     private val foldersDone: Int
-        get() = if (state == State.LIB_PREP || state == State.LIB_CREATE ||
-            state == State.LIB_AFTER_CREATE
-        ) {
-            (folderCount - createQueue.size - 1).coerceAtLeast(0)
-        } else folderCount
+        get() = when (state) {
+            // START has not created anything yet; the else branch (folderCount)
+            // would show the bar at the whole folder share before work begins.
+            State.START -> 0
+            State.LIB_PREP, State.LIB_CREATE, State.LIB_AFTER_CREATE ->
+                (folderCount - createQueue.size - 1).coerceAtLeast(0)
+            else -> folderCount
+        }
 
     private fun autoConfirmEnabled(): Boolean =
         getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_AUTO_CONFIRM, false) ||
