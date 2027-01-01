@@ -1503,11 +1503,10 @@ class LocusAutomationService : AccessibilityService() {
         // event path alone leaves the pill under the keyboard. Re-check here each tick.
         overlay.setImeTop(imeHeight())
         val (action, target, badge) = overlayDetail()
-        // Bar counts completed work only, time-weighted: folder prep is fast, a file
-        // import is slow (manual confirm), so a file costs FILE_TICKS folder ticks.
-        // Keeps one continuous bar across the folder-prep -> import phase boundary.
-        val currentStep = foldersDone * FOLDER_TICKS + gpxIndex * FILE_TICKS
-        val totalSteps = folderCount * FOLDER_TICKS + gpxPaths.size * FILE_TICKS
+        // Bar counts completed work only, equal weight: one tick per created
+        // folder and one per imported file, across the folder -> import boundary.
+        val currentStep = foldersDone + gpxIndex
+        val totalSteps = folderCount + gpxPaths.size
         val waitingManual = state == State.WAIT_IMPORT && !autoConfirmEnabled()
         overlay.update(
             if (waitingManual) OverlayProgressStatus.WAITING else OverlayProgressStatus.RUNNING,
@@ -1556,9 +1555,6 @@ class LocusAutomationService : AccessibilityService() {
         /** Manual import confirmation ceiling; the 120s per-file budget does not run
          *  while the user is deciding (AGENTS.md keeps the native confirm step). */
         private const val MANUAL_CONFIRM_TIMEOUT_MS = 600_000L
-        /** Overlay bar weights: a file import is worth 4 fast folder creations. */
-        private const val FOLDER_TICKS = 1
-        private const val FILE_TICKS = 4
         private const val CLICK_COOLDOWN_MS = 750L
         private const val MAX_LIST_SCROLLS = 12
 
