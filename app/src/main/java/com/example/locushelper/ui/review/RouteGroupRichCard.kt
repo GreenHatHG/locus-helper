@@ -581,6 +581,7 @@ private fun CompactMetricsGrid(
                     iconTint = colors.warningFg,
                     label = "累计下降",
                     value = formatElevation(it, isAscent = false),
+                    valueColor = colors.warningFg,
                     modifier = Modifier.weight(1f),
                 )
             }
