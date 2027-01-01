@@ -58,4 +58,8 @@ data class GeoFile(
     /** Original bytes of the (single) inner doc.kml of a KMZ. Point exports prefer
      *  passing this through verbatim over re-serializing the IR; null otherwise. */
     val rawKml: ByteArray? = null,
+    /** Remote http(s) media links found in placemark descriptions (e.g. 2bulu photo
+     *  URLs). Non-empty means the file carries no local image/video, so media may
+     *  not survive the import into Locus. */
+    val remoteMediaUrls: List<String> = emptyList(),
 )

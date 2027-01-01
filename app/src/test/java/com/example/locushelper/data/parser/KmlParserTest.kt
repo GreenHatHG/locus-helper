@@ -249,4 +249,37 @@ class KmlTwoBuluTest {
         val track = file.objects.single() as GeoObject.Track
         assertNull(track.trackId)
     }
+
+    @Test
+    fun `remote media URLs in descriptions are detected with a warning`() {
+        // 2bulu KMZ: photos are only https links in CDATA HTML, no local files.
+        val file = parse(
+            """
+            <Placemark><name>点</name>
+              <description><![CDATA[<div><a href=""><img src="https://down-files.2bulu.com/f/dn1?downParams=abc" /></a></div>]]></description>
+              <Point><coordinates>121.5,25.0</coordinates></Point>
+            </Placemark>
+            """.trimIndent(),
+        )
+
+        assertEquals(
+            listOf("https://down-files.2bulu.com/f/dn1?downParams=abc"),
+            file.remoteMediaUrls,
+        )
+        assertTrue(file.warnings.any { "remote media URL" in it })
+    }
+
+    @Test
+    fun `plain description without URLs leaves remoteMediaUrls empty`() {
+        val file = parse(
+            """
+            <Placemark><name>点</name>
+              <description><![CDATA[<div>没有图片</div>]]></description>
+              <Point><coordinates>121.5,25.0</coordinates></Point>
+            </Placemark>
+            """.trimIndent(),
+        )
+
+        assertTrue(file.remoteMediaUrls.isEmpty())
+    }
 }

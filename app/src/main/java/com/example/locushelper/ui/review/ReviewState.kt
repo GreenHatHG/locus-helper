@@ -33,8 +33,13 @@ data class ReviewState(
          *  degrades to a plain GPX point file (see [toClassification]). */
         val rawKml: ByteArray? = null,
         val attachments: Map<String, ByteArray> = emptyMap(),
+        /** Remote media links of the source file (photos that are URLs only). */
+        val remoteMediaUrls: List<String> = emptyList(),
     ) {
         val lineCount: Int get() = lines.size
+
+        /** True when the source file carries no local images/videos, only remote links. */
+        val hasRemoteOnlyWarning: Boolean get() = remoteMediaUrls.isNotEmpty()
     }
 
     val selectedGroups: List<GroupUi> get() = groups.filter { it.selected }
@@ -56,6 +61,7 @@ data class ReviewState(
                     shape = RouteShapeAnalyzer.analyze(it.lines),
                     rawKml = it.rawKml,
                     attachments = it.attachments,
+                    remoteMediaUrls = it.remoteMediaUrls,
                 )
             },
         )
@@ -117,6 +123,7 @@ data class ReviewState(
                 sourceName = it.sourceName,
                 attachments = it.attachments,
                 rawKml = it.rawKml,
+                remoteMediaUrls = it.remoteMediaUrls,
             )
         },
     )

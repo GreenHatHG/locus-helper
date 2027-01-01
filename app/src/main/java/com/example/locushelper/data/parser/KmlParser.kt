@@ -23,6 +23,7 @@ class KmlParser(private val sourceName: String) {
 
     private val warnings = mutableListOf<String>()
     private var documentName: String? = null
+    private val remoteMediaUrls = mutableListOf<String>()
 
     fun parse(reader: Reader): GeoFile {
         val parser = XmlPullParserFactory.newInstance().apply {
@@ -44,11 +45,16 @@ class KmlParser(private val sourceName: String) {
             event = parser.next()
         }
         if (!rootSeen) throw ParseException("not a KML document: missing <kml> root")
+        if (remoteMediaUrls.isNotEmpty()) {
+            warnings += "${remoteMediaUrls.size} remote media URL(s) in placemark descriptions; " +
+                "no local images/videos in the file, so they may not survive the Locus import"
+        }
         return GeoFile(
             sourceName = sourceName,
             objects = objects,
             documentName = documentName,
             warnings = warnings.toList(),
+            remoteMediaUrls = remoteMediaUrls.toList(),
         )
     }
 
@@ -160,6 +166,7 @@ class KmlParser(private val sourceName: String) {
             }
             event = parser.next()
         }
+        desc?.let { collectMediaUrls(it) }
         if (geometries.size > 1) {
             warnings += "Placemark '${name ?: "?"}' contains ${geometries.size} geometries; split into separate objects"
         }
@@ -309,6 +316,15 @@ class KmlParser(private val sourceName: String) {
             null
         }
 
+    /**
+     * Collects http(s) links from placemark descriptions. 2bulu exports embed photo
+     * URLs (often inside CDATA HTML); a file whose media are links only carries no
+     * local images, so the UI can remind the user media may not survive the import.
+     */
+    private fun collectMediaUrls(text: String) {
+        URL_REGEX.findAll(text).forEach { remoteMediaUrls += it.value }
+    }
+
     private fun warnSkipped(kind: String, name: String?) {
         warnings += "Placemark '${name ?: "?"}' has <$kind> without coordinates; skipped"
     }
@@ -357,5 +373,6 @@ class KmlParser(private val sourceName: String) {
 
     private companion object {
         val WHITESPACE = Regex("\\s+")
+        val URL_REGEX = Regex("https?://[\\w./?=&%#+:-]+", RegexOption.IGNORE_CASE)
     }
 }

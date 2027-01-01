@@ -34,6 +34,8 @@ class Classifier {
         /** Original doc.kml of the source KMZ, set only when this group owns ALL of
          *  the file's waypoints — the export can then pass it through verbatim. */
         val rawKml: ByteArray? = null,
+        /** Remote media links of the source file (photos that are URLs only). */
+        val remoteMediaUrls: List<String> = emptyList(),
     )
 
     data class Classification(
@@ -60,6 +62,7 @@ class Classifier {
                     folderPath = folder,
                     sourceName = file.sourceName,
                     attachments = file.attachments,
+                    remoteMediaUrls = file.remoteMediaUrls,
                 )
                 continue
             }
@@ -81,6 +84,7 @@ class Classifier {
                     folderPath = folder,
                     sourceName = file.sourceName,
                     attachments = file.attachments,
+                    remoteMediaUrls = file.remoteMediaUrls,
                 )
                 attached += folderLines
                 attached += pts

@@ -22,6 +22,7 @@ class KmzParser(private val sourceName: String) {
         var kmlCount = 0
         var firstKmlBytes: ByteArray? = null
         val attachments = mutableMapOf<String, ByteArray>()
+        val remoteMediaUrls = mutableListOf<String>()
 
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {
@@ -35,6 +36,7 @@ class KmzParser(private val sourceName: String) {
                             .parse(String(kmlBytes, Charsets.UTF_8).reader())
                         objects += inner.objects
                         warnings += inner.warnings.map { "[${entry.name}] $it" }
+                        remoteMediaUrls += inner.remoteMediaUrls
                         if (documentName == null) documentName = inner.documentName
                     } else {
                         attachments[entry.name] = zip.readBytes()
@@ -47,6 +49,11 @@ class KmzParser(private val sourceName: String) {
         if (attachments.isNotEmpty()) {
             warnings += "kept ${attachments.size} non-KML resource file(s) as attachments"
         }
+        val remoteMedia = remoteMediaUrls.distinct()
+        if (remoteMedia.isNotEmpty() && attachments.isEmpty()) {
+            warnings += "${remoteMedia.size} placemark(s) reference remote media URL(s) only; " +
+                "the file carries no local images/videos, so they may not survive the Locus import"
+        }
         return GeoFile(
             sourceName = sourceName,
             objects = objects,
@@ -54,6 +61,7 @@ class KmzParser(private val sourceName: String) {
             warnings = warnings.toList(),
             attachments = attachments,
             rawKml = if (kmlCount == 1) firstKmlBytes else null,
+            remoteMediaUrls = remoteMedia,
         )
     }
 }
