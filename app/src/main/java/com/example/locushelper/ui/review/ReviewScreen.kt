@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -54,6 +58,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +74,10 @@ import com.example.locushelper.LocusAutomationService
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.ui.automation.AutomationLauncher
 import com.example.locushelper.ui.components.DockedBottomBar
+import com.example.locushelper.ui.components.GroupSectionHeader
 import com.example.locushelper.ui.components.LocusPrimaryButton
+import com.example.locushelper.ui.components.AttachmentStats
+import com.example.locushelper.ui.components.RemoteAttachmentInfoSheet
 import com.example.locushelper.ui.theme.LocusTheme
 import java.io.File
 
@@ -91,6 +99,8 @@ fun ReviewScreen(
     var renameTarget by remember { mutableStateOf<ReviewState.GroupUi?>(null) }
     var assignTarget by remember { mutableStateOf<GeoObject.Waypoint?>(null) }
     var showA11yWarning by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
     val prefs = remember {
         context.getSharedPreferences(LocusAutomationService.PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -204,6 +214,7 @@ fun ReviewScreen(
                 .padding(padding),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
+            state = listState,
         ) {
             item(key = "export_target") {
                 ExportTargetCard(
@@ -227,29 +238,25 @@ fun ReviewScreen(
             }
 
             item(key = "group_header") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, start = 2.dp, end = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "路线分组",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = LocusTheme.colors.textPrimary,
-                    )
-                    Text(
-                        text = "共 ${state.review.groups.size} 组",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = LocusTheme.colors.textTertiary,
-                    )
-                }
+                GroupSectionHeader(
+                    totalCount = state.review.groups.size,
+                    warningGroupCount = state.review.groups.count { it.hasRemoteOnlyWarning },
+                    onJumpToFirstWarning = {
+                        val idx = state.review.groups.indexOfFirst { it.hasRemoteOnlyWarning }
+                        if (idx >= 0) {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(3 + idx)
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
+                )
             }
 
             items(state.review.groups, key = { it.id }) { group ->
                 val card = remember(group) { group.toRouteCardUi() }
                 var expanded by remember(group.id) { mutableStateOf(false) }
+                var sheetGroup by remember(group.id) { mutableStateOf<ReviewState.GroupUi?>(null) }
                 RouteGroupRichCard(
                     item = card,
                     isExpanded = expanded,
@@ -257,7 +264,19 @@ fun ReviewScreen(
                     onEditClick = { renameTarget = group },
                     onToggleExpand = { expanded = !expanded },
                     onUnassignWaypoint = { viewModel.unassignPoint(group.id, it) },
+                    onShowRemoteAttachmentSheet = { sheetGroup = group },
                 )
+                sheetGroup?.let { sheetTarget ->
+                    RemoteAttachmentInfoSheet(
+                        groupTitle = sheetTarget.name,
+                        totalStats = AttachmentStats(
+                            localCount = sheetTarget.attachments.size,
+                            remoteCount = sheetTarget.remoteMediaUrls.size,
+                        ),
+                        tracks = card.toAttachmentTrackItems(),
+                        onDismiss = { sheetGroup = null },
+                    )
+                }
             }
 
             if (state.review.unassigned.isNotEmpty()) {
