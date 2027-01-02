@@ -113,7 +113,8 @@ class ReviewStateTest {
 
     @Test
     fun `moving a waypoint preserves its KML source and downloaded image`() {
-        val image = LocalImage("files/remote.png", byteArrayOf(1, 2))
+        val imageFile = java.io.File.createTempFile("image-", ".png").apply { writeBytes(byteArrayOf(1, 2)) }
+        val image = LocalImage("files/remote.png", imageFile)
         val waypoint = wp("起点", 1.0).copy(
             kml = KmlPointRef(KmlSource("<kml/>", "nested/doc.kml"), 1, 1),
             downloadedImages = mapOf("https://example.com/image" to image),

@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 @HiltViewModel
 class ImportViewModel @Inject constructor(
@@ -68,7 +67,6 @@ class ImportViewModel @Inject constructor(
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
     private var downloadJob: Job? = null
-    private var downloadedBytes = 0L
 
     fun onFilesSelected(uris: List<Uri>) {
         viewModelScope.launch {
@@ -116,7 +114,7 @@ class ImportViewModel @Inject constructor(
         val state = _state.value
         val urls = sourceUrls(state.files)
         if (urls.isEmpty() || state.attachmentCheck.downloading) return
-        val attempt = urls.take(MAX_PER_ATTEMPT)
+        val attempt = urls
         val images = linkedMapOf<String, DownloadedImage>()
         val failures = linkedMapOf<String, String>()
         _state.update { it.copy(attachmentCheck = it.attachmentCheck.copy(
@@ -124,49 +122,35 @@ class ImportViewModel @Inject constructor(
         )) }
         downloadJob = viewModelScope.launch {
             try {
-                val finished = withTimeoutOrNull(BATCH_TIMEOUT_MS) {
-                    var processed = 0
-                    for (batch in attempt.chunked(MAX_CONCURRENT_DOWNLOADS)) {
-                        val results = coroutineScope {
-                            batch.map { url ->
-                                async {
-                                    try {
-                                        url to attachmentRepository.downloadOne(url)
-                                    } catch (cancelled: CancellationException) {
-                                        throw cancelled
-                                    } catch (error: Exception) {
-                                        url to error
-                                    }
+                var processed = 0
+                for (batch in attempt.chunked(MAX_CONCURRENT_DOWNLOADS)) {
+                    val results = coroutineScope {
+                        batch.map { url ->
+                            async {
+                                try {
+                                    url to attachmentRepository.downloadOne(url)
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (error: Exception) {
+                                    url to error
                                 }
-                            }.map { it.await() }
-                        }
-                        for ((url, result) in results) {
-                            if (result is DownloadedImage) {
-                                if (downloadedBytes + result.bytes.size > MAX_SELECTION_BYTES) {
-                                    failures[url] = "本次所选文件的附件已达到 40 MB 上限"
-                                } else {
-                                    images[url] = result
-                                    downloadedBytes += result.bytes.size
-                                }
-                            } else {
-                                failures[url] = (result as? Exception)?.message ?: "下载失败"
                             }
-                            processed++
-                        }
-                        _state.update { s -> s.copy(attachmentCheck = s.attachmentCheck.copy(
-                            processed = processed, downloaded = state.attachmentCheck.downloaded + images.size,
-                            failures = failures.toMap(),
-                        )) }
-                        if (downloadedBytes >= MAX_SELECTION_BYTES) break
+                        }.map { it.await() }
                     }
-                    true
+                    for ((url, result) in results) {
+                        if (result is DownloadedImage) {
+                            images[url] = result
+                        } else {
+                            failures[url] = (result as? Exception)?.message ?: "下载失败"
+                        }
+                        processed++
+                    }
+                    _state.update { s -> s.copy(attachmentCheck = s.attachmentCheck.copy(
+                        processed = processed, downloaded = state.attachmentCheck.downloaded + images.size,
+                        failures = failures.toMap(),
+                    )) }
                 }
-                val fallback = when {
-                    finished == null -> "本轮下载超时，可重试"
-                    downloadedBytes >= MAX_SELECTION_BYTES -> "本次所选文件的附件已达到 40 MB 上限"
-                    else -> "本轮尚未下载，可继续下载"
-                }
-                urls.filterNot { it in images }.forEach { failures.putIfAbsent(it, fallback) }
+                urls.filterNot { it in images }.forEach { failures.putIfAbsent(it, "下载失败，可重试") }
             } finally {
                 withContext(NonCancellable) {
                     applyDownloadedImages(images)
@@ -230,7 +214,6 @@ class ImportViewModel @Inject constructor(
             val parsed = s.files.firstOrNull { it.uri == uri }?.status as? FileStatus.Parsed
             val source = parsed?.geoFile?.sourceName
             val files = s.files.filterNot { it.uri == uri }
-            if (files.isEmpty()) downloadedBytes = 0L
             s.copy(files = files, review = s.review.copy(
                 groups = s.review.groups.filterNot { it.sourceName == source },
                 unassigned = s.review.unassigned.filterNot { it in parsed?.geoFile?.objects.orEmpty() },
@@ -264,10 +247,6 @@ class ImportViewModel @Inject constructor(
     }
 
     private companion object {
-private val MAX_IMAGE_BYTES = 10 * 1024 * 1024
-        const val MAX_PER_ATTEMPT = 60
         const val MAX_CONCURRENT_DOWNLOADS = 3
-        const val MAX_SELECTION_BYTES = 40L * 1024 * 1024
-        const val BATCH_TIMEOUT_MS = 180_000L
     }
 }

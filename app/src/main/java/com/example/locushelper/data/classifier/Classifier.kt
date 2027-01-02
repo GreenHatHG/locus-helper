@@ -59,7 +59,7 @@ class Classifier {
                     attachments = file.attachments,
                     remoteMediaUrls = file.remoteMediaUrls,
                     downloadedImages = waypoints.flatMap { it.downloadedImages.entries }
-                        .associate { (url, image) -> url to com.example.locushelper.data.model.DownloadedMedia(image.path, image.bytes) },
+                        .associate { (url, image) -> url to com.example.locushelper.data.model.DownloadedMedia(image.path, image.file) },
                 )
                 continue
             }
@@ -83,7 +83,7 @@ class Classifier {
                     attachments = file.attachments,
                     remoteMediaUrls = file.remoteMediaUrls,
                     downloadedImages = pts.flatMap { it.downloadedImages.entries }
-                        .associate { (url, image) -> url to com.example.locushelper.data.model.DownloadedMedia(image.path, image.bytes) },
+                        .associate { (url, image) -> url to com.example.locushelper.data.model.DownloadedMedia(image.path, image.file) },
                 )
                 attached += folderLines
                 attached += pts

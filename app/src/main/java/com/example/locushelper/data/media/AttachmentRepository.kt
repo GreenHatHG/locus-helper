@@ -20,15 +20,14 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
-class DownloadedImage(val extension: String, val bytes: ByteArray)
+class DownloadedImage(val extension: String, val file: File)
 
-@Singleton
 private val MAX_IMAGE_BYTES = 10L * 1024 * 1024
 
 class AttachmentRepository internal constructor(
     private val cache: File,
     private val connect: (URI) -> HttpURLConnection,
-    private val imageType: (ByteArray) -> String?,
+    private val imageType: (File) -> String?,
 ) {
     @Inject constructor(@ApplicationContext context: Context) : this(
         File(context.cacheDir, "remote-images"),
@@ -53,13 +52,12 @@ class AttachmentRepository internal constructor(
                 var responseDetails = "response=not received"
                 try {
                     responseDetails = fetchWithRetry(uri, temp)
-                    val image = readImage(temp) ?: throw DownloadFailure(
+                    val extension = imageType(temp) ?: throw DownloadFailure(
                         "响应不是受支持的图片（$responseDetails, bytes=${temp.length()}）",
                     )
                     coroutineContext.ensureActive()
                     Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                    trimCache(file)
-                    image
+                    DownloadedImage(extension, file)
                 } catch (e: DownloadFailure) {
                     Log.w(LOG_TAG, "附件下载失败 url=$url reason=${e.message} $responseDetails")
                     throw e
@@ -80,7 +78,15 @@ class AttachmentRepository internal constructor(
         var retries = 0
         while (true) {
             try {
-                return fetch(uri, destination)
+                val details = fetch(uri, destination)
+                if (destination.length() == 0L) throw DownloadFailure("图片响应为空")
+                return details
+            } catch (retryable: RetryableDownloadFailure) {
+                destination.writeBytes(byteArrayOf())
+                if (retries >= MAX_TIMEOUT_RETRIES) {
+                    throw DownloadFailure("${retryable.message}（已重试 $retries 次）")
+                }
+                retries++
             } catch (timeout: java.net.SocketTimeoutException) {
                 destination.writeBytes(byteArrayOf())
                 if (retries >= MAX_TIMEOUT_RETRIES) {
@@ -130,7 +136,8 @@ class AttachmentRepository internal constructor(
                                     if (total > MAX_IMAGE_BYTES) throw DownloadFailure("图片超过 10 MB")
                                     output.write(buffer, 0, count)
                                 }
-                                if (length >= 0 && length != total) throw DownloadFailure("图片下载不完整")
+                                if (length >= 0 && length != total) throw RetryableDownloadFailure("图片下载不完整")
+                                if (total == 0L) throw RetryableDownloadFailure("图片响应为空")
                             }
                         }
                         return "status=200 contentType=$contentType contentLength=$length"
@@ -157,24 +164,14 @@ class AttachmentRepository internal constructor(
 
     private fun readImage(file: File): DownloadedImage? {
         if (!file.isFile || file.length() !in 1..MAX_IMAGE_BYTES) return null
-        val bytes = file.readBytes()
-        return imageType(bytes)?.let { DownloadedImage(it, bytes) }
-    }
-
-    private fun trimCache(keep: File) {
-        val files = cache.listFiles()?.filter { it.isFile && it != keep }.orEmpty()
-        var size = files.sumOf { it.length() } + keep.length()
-        for (old in files.sortedBy { it.lastModified() }) {
-            if (size <= MAX_CACHE_BYTES && !old.name.endsWith(".part")) continue
-            val length = old.length()
-            if (old.delete()) size -= length
-        }
+        val extension = imageType(file) ?: return null
+        return DownloadedImage(extension, file)
     }
 
     private class DownloadFailure(message: String) : IOException(message)
+    private class RetryableDownloadFailure(message: String) : IOException(message)
 
     private companion object {
-        private const val MAX_CACHE_BYTES = 100L * 1024 * 1024
         private const val MAX_TIMEOUT_RETRIES = 2
         private const val LOG_TAG = "AttachmentDownload"
         const val MAX_CONCURRENT_DOWNLOADS = 3
@@ -184,9 +181,9 @@ class AttachmentRepository internal constructor(
 internal fun urlKey(value: String): String = MessageDigest.getInstance("SHA-256")
     .digest(value.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
 
-private fun supportedImageType(bytes: ByteArray): String? {
+private fun supportedImageType(file: File): String? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    file.inputStream().use { BitmapFactory.decodeStream(it, null, bounds) }
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0 || bounds.outWidth.toLong() * bounds.outHeight > 40_000_000L) return null
     val extension = when (bounds.outMimeType) {
         "image/jpeg" -> "jpg"
@@ -199,7 +196,7 @@ private fun supportedImageType(bytes: ByteArray): String? {
         inSampleSize = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / inSampleSize > 512) inSampleSize *= 2
     }
-    val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, sample) ?: return null
+    val decoded = file.inputStream().use { BitmapFactory.decodeStream(it, null, sample) } ?: return null
     decoded.recycle()
     return extension
 }

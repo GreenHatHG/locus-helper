@@ -6,6 +6,8 @@ import com.example.locushelper.data.model.KmlSource
 import org.w3c.dom.Element
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
+import java.io.ByteArrayInputStream
+import java.io.InputStream
 import java.io.StringReader
 import java.io.StringWriter
 import java.net.URI
@@ -14,7 +16,7 @@ import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 
-internal class PointPackage(val kml: String, val resources: Map<String, ByteArray>)
+internal class PointPackage(val kml: String, val resources: Map<String, () -> InputStream>)
 
 internal fun pointPackage(points: List<Waypoint>): PointPackage {
     val builder = DocumentBuilderFactory.newInstance().apply {
@@ -26,7 +28,7 @@ internal fun pointPackage(points: List<Waypoint>): PointPackage {
     val output = builder.newDocument()
     val root = output.createElementNS(KML, "kml").also(output::appendChild)
     val container = output.createElementNS(KML, "Document").also(root::appendChild)
-    val resources = linkedMapOf<String, ByteArray>()
+    val resources = linkedMapOf<String, () -> InputStream>()
     val bySource = points.groupBy { it.kml?.source }
     for ((index, entry) in bySource.entries.withIndex()) {
         val (source, selected) = entry
@@ -45,7 +47,7 @@ internal fun pointPackage(points: List<Waypoint>): PointPackage {
             val prefix = if (bySource.size > 1) "source${index + 1}" else null
             val resourcePrefix = if (prefix == null) "" else "resources/$prefix/"
             val paths = source.resources.keys.filter(::safeEntry).associateWith { resourcePrefix + it }
-            for ((before, after) in paths) resources[after] = source.resources.getValue(before)
+            for ((before, after) in paths) resources[after] = { ByteArrayInputStream(source.resources.getValue(before)) }
             val wanted = selected.groupBy { it.kml!!.placemark }
             var placemark = 0
             var exported = 0
@@ -113,8 +115,8 @@ internal fun pointPackage(points: List<Waypoint>): PointPackage {
             }
         }
         for (image in selected.flatMap { it.downloadedImages.values }) {
-            if (image.path.startsWith("files/") && safeEntry(image.path)) {
-                resources[image.path] = image.bytes
+            if (image.path.startsWith("files/") && safeEntry(image.path) && image.file.isFile) {
+                resources[image.path] = { image.file.inputStream() }
             }
         }
     }

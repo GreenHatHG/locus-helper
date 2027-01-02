@@ -193,8 +193,9 @@ class GroupExporterTest {
             </Document></kml>""".toByteArray(),
             "files/local.jpg" to byteArrayOf(1, 2),
         ))
+        val imageFile = tmp.newFile("image.jpg").apply { writeBytes(byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1, 2, 3)) }
         val localized = original.withLocalImages(mapOf(
-            "https://cdn.example/a.jpg?x=1&y=2" to DownloadedImage("jpg", byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1, 2, 3)),
+            "https://cdn.example/a.jpg?x=1&y=2" to DownloadedImage("jpg", imageFile),
         ))
         val c = Classifier().classify(listOf(localized))
         val result = GroupExporter().export(c, tmp.newFolder("downloaded"))

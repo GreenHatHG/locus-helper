@@ -77,9 +77,9 @@ class GroupExporter @Inject constructor() {
                     zip.putNextEntry(ZipEntry("doc.kml"))
                     zip.write(packageData.kml.encodeToByteArray())
                     zip.closeEntry()
-                    for ((path, bytes) in packageData.resources) {
+                    for ((path, openStream) in packageData.resources) {
                         zip.putNextEntry(ZipEntry(path))
-                        zip.write(bytes)
+                        openStream().buffered().use { it.copyTo(zip, bufferSize = 16 * 1024) }
                         zip.closeEntry()
                     }
                 }

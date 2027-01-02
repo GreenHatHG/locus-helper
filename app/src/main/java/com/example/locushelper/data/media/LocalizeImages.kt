@@ -7,8 +7,7 @@ import com.example.locushelper.data.model.LocalImage
 internal fun GeoFile.withLocalImages(downloads: Map<String, DownloadedImage>): GeoFile {
     val accepted = remoteMediaUrls.mapNotNull { url ->
         val image = downloads[url] ?: return@mapNotNull null
-        if (image.bytes.isEmpty() || image.extension !in setOf("jpg", "png", "gif", "webp")) return@mapNotNull null
-        url to LocalImage("files/remote-${urlKey(url)}.${image.extension}", image.bytes)
+        url to LocalImage("files/remote-${urlKey(url)}.${image.extension}", image.file)
     }.toMap()
     if (accepted.isEmpty()) return this
     return copy(
