@@ -1,6 +1,8 @@
 package com.example.locushelper.data.export
 
 import com.example.locushelper.data.classifier.Classifier
+import com.example.locushelper.data.media.DownloadedImage
+import com.example.locushelper.data.media.withLocalImages
 import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.GeoPoint
@@ -179,6 +181,34 @@ class GroupExporterTest {
         assertEquals(listOf("南宁红房子", "轨迹02", "路点"), pointEntry.targetFolderPath)
         // Waypoint-only group also lands in <父文件夹>/<路线名>/路点.
         assertEquals(listOf("南宁红房子", "b", "路点"), byPath["b.gpx"])
+    }
+
+    @Test
+    fun `downloaded images survive actual point kmz export with rewritten URLs`() {
+        val original = KmzParser("remote.kmz").parse(kmzOf(
+            "doc.kml" to """<kml xmlns="http://www.opengis.net/kml/2.2"><Document>
+                <Placemark><name>轨迹</name><LineString><coordinates>121,25 122,26</coordinates></LineString></Placemark>
+                <Placemark><name>营地</name><description><![CDATA[<img src="https://cdn.example/a.jpg?x=1&amp;y=2">]]></description>
+                    <Point><coordinates>121,25</coordinates></Point></Placemark>
+            </Document></kml>""".toByteArray(),
+            "files/local.jpg" to byteArrayOf(1, 2),
+        ))
+        val localized = original.withLocalImages(mapOf(
+            "https://cdn.example/a.jpg?x=1&y=2" to DownloadedImage("jpg", byteArrayOf(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1, 2, 3)),
+        ))
+        val c = Classifier().classify(listOf(localized))
+        val result = GroupExporter().export(c, tmp.newFolder("downloaded"))
+
+        assertTrue(result.errors.isEmpty())
+        val output = result.files.single { it.extension == "kmz" }
+        java.util.zip.ZipFile(output).use { zip ->
+            val kml = zip.getInputStream(zip.getEntry("doc.kml")).readBytes().decodeToString()
+            assertTrue("kml=$kml", kml.contains("files/remote-"))
+            assertTrue(!kml.contains("https://cdn.example/"))
+            val remotePath = Regex("files/remote-[^\\\"]+\\.jpg").find(kml)!!.value
+            assertEquals(listOf<Byte>(0xff.toByte(), 0xd8.toByte(), 0xff.toByte(), 1, 2, 3), zip.getInputStream(zip.getEntry(remotePath)).readBytes().toList())
+            assertEquals(listOf<Byte>(1, 2), zip.getInputStream(zip.getEntry("files/local.jpg")).readBytes().toList())
+        }
     }
 
     @Test

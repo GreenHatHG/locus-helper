@@ -5,7 +5,6 @@ import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.TrackSegment
 import com.example.locushelper.data.parser.GpxParser
-import com.example.locushelper.data.parser.KmlParser
 import com.example.locushelper.data.parser.KmzParser
 import java.io.File
 import java.util.zip.ZipEntry
@@ -70,53 +69,29 @@ class GroupExporter @Inject constructor() {
             }
         }
 
-        /**
-         * Point file as KMZ from the ORIGINAL doc.kml: only line Placemarks are
-         * stripped, everything else (point descriptions, styles, ExtendedData) stays
-         * verbatim, so no re-serialization can corrupt the content. Photos travel as
-         * the original byte-identical attachment entries, which is what makes Locus
-         * render them. If the stripped KML no longer holds exactly the group's
-         * points, nothing is written and an error is surfaced — no wrong data.
-         */
-        fun writePointsKmz(
-            targetPath: List<String>,
-            baseName: String,
-            points: List<GeoObject.Waypoint>,
-            rawKml: ByteArray,
-            attachments: Map<String, ByteArray>,
-        ) {
-            val stripped = stripLinePlacemarks(rawKml.decodeToString())
-            val strippedCount = runCatching {
-                KmlParser("check").parse(stripped.reader()).objects.size
-            }.getOrNull()
-            if (strippedCount != points.size) {
-                errors += "$baseName: stripped original KML holds $strippedCount objects " +
-                    "but the group has ${points.size} points; point file not written"
-                return
-            }
-            val out = File(outputDir, uniqueFileName(baseName, usedNames, "kmz"))
-            runCatching {
-                out.outputStream().use { stream ->
-                    ZipOutputStream(stream).use { zip ->
-                        zip.putNextEntry(ZipEntry("doc.kml"))
-                        zip.write(stripped.toByteArray(Charsets.UTF_8))
+        fun writePointsKmz(target: List<String>, name: String, points: List<GeoObject.Waypoint>) {
+            val out = File(outputDir, uniqueFileName(name, usedNames, "kmz"))
+            try {
+                val packageData = pointPackage(points)
+                ZipOutputStream(out.outputStream().buffered()).use { zip ->
+                    zip.putNextEntry(ZipEntry("doc.kml"))
+                    zip.write(packageData.kml.encodeToByteArray())
+                    zip.closeEntry()
+                    for ((path, bytes) in packageData.resources) {
+                        zip.putNextEntry(ZipEntry(path))
+                        zip.write(bytes)
                         zip.closeEntry()
-                        for ((name, bytes) in attachments) {
-                            zip.putNextEntry(ZipEntry(name))
-                            zip.write(bytes)
-                            zip.closeEntry()
-                        }
                     }
                 }
-            }.getOrElse { errors += "${out.name}: KMZ write failed: ${it.message}"; return }
-            files += out
-            entries += ExportEntry(out, targetPath)
-            val parsed = runCatching {
-                KmzParser(out.name).parse(out.readBytes())
-            }.getOrElse { errors += "${out.name}: re-parse failed: ${it.message}"; return }
-            if (parsed.objects.size != points.size) {
-                errors += "${out.name}: round trip lost objects " +
-                    "(${points.size} -> ${parsed.objects.size})"
+                val checked = KmzParser(out.name).parse(out.readBytes()).objects
+                check(checked.size == points.size && checked.all { it is GeoObject.Waypoint }) {
+                    "point KMZ round trip changed the waypoint count"
+                }
+                files += out
+                entries += ExportEntry(out, target)
+            } catch (error: Exception) {
+                out.delete()
+                errors += "${out.name}: point KMZ export failed: ${error.message}"
             }
         }
 
@@ -149,8 +124,8 @@ class GroupExporter @Inject constructor() {
             }
             if (group.points.isNotEmpty()) {
                 val target = listOf(parent, routeName, POINTS_DIR)
-                if (group.rawKml != null && group.attachments.isNotEmpty()) {
-                    writePointsKmz(target, routeName, group.points, group.rawKml, group.attachments)
+                if (group.points.any { it.kml != null || it.downloadedImages.isNotEmpty() }) {
+                    writePointsKmz(target, routeName, group.points)
                 } else {
                     write(target, routeName, group.points)
                 }
@@ -169,23 +144,6 @@ class GroupExporter @Inject constructor() {
      *  newline-joined route_folders mapping handed to the automation service. */
     private fun sanitizeFolderName(raw: String): String =
         raw.replace(ILLEGAL, "_").trim().ifBlank { "未命名路线" }
-
-    /** Removes line Placemarks (gx:Track / LineString) from the original KML so the
-     *  point KMZ carries only points; 2bulu line Placemarks are plain <Placemark>
-     *  while point Placemarks carry an id attribute. The caller verifies the result
-     *  by re-parsing, so an unexpected structure surfaces as an error, not bad data. */
-    private fun stripLinePlacemarks(kml: String): String {
-        val sb = StringBuilder(kml.length)
-        var last = 0
-        for (m in PLACEMARKS.findAll(kml)) {
-            if (LINE_TAGS.any { m.value.contains(it) }) {
-                sb.append(kml, last, m.range.first)
-                last = m.range.last + 1
-            }
-        }
-        sb.append(kml, last, kml.length)
-        return sb.toString()
-    }
 
     /** Sanitizes the name for use as a file name and resolves collisions with " (n)". */
     private fun uniqueFileName(raw: String, used: MutableSet<String>, ext: String): String {
@@ -206,7 +164,5 @@ class GroupExporter @Inject constructor() {
         // Fixed name chosen by the user (2026-12-29 round 5); not derived from the route.
         const val POINTS_DIR = "路点"
         val ILLEGAL = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
-        val PLACEMARKS = Regex("<Placemark[^>]*>.*?</Placemark>", RegexOption.DOT_MATCHES_ALL)
-        val LINE_TAGS = listOf("<gx:Track", "<LineString", "<Track>")
     }
 }
