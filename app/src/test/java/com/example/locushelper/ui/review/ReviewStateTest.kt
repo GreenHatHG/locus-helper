@@ -116,7 +116,7 @@ class ReviewStateTest {
         val imageFile = java.io.File.createTempFile("image-", ".png").apply { writeBytes(byteArrayOf(1, 2)) }
         val image = LocalImage("files/remote.png", imageFile)
         val waypoint = wp("起点", 1.0).copy(
-            kml = KmlPointRef(KmlSource("<kml/>", "nested/doc.kml"), 1, 1),
+            kml = KmlPointRef(KmlSource(java.io.File.createTempFile("source-", ".kml").apply { writeText("<kml/>") }, "nested/doc.kml"), 1, 1),
             downloadedImages = mapOf("https://example.com/image" to image),
         )
         val groups = classification.groups.toMutableList()

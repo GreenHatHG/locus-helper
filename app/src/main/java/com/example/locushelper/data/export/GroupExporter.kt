@@ -5,8 +5,8 @@ import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.TrackSegment
 import com.example.locushelper.data.parser.GpxParser
-import com.example.locushelper.data.parser.KmzParser
 import java.io.File
+import java.io.FileOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import javax.inject.Inject
@@ -72,21 +72,20 @@ class GroupExporter @Inject constructor() {
         fun writePointsKmz(target: List<String>, name: String, points: List<GeoObject.Waypoint>) {
             val out = File(outputDir, uniqueFileName(name, usedNames, "kmz"))
             try {
-                val packageData = pointPackage(points)
-                ZipOutputStream(out.outputStream().buffered()).use { zip ->
-                    zip.putNextEntry(ZipEntry("doc.kml"))
-                    zip.write(packageData.kml.encodeToByteArray())
-                    zip.closeEntry()
-                    for ((path, openStream) in packageData.resources) {
-                        zip.putNextEntry(ZipEntry(path))
-                        openStream().buffered().use { it.copyTo(zip, bufferSize = 16 * 1024) }
+                val packageData = FileOutputStream(out).use { fileOutput ->
+                    ZipOutputStream(fileOutput.buffered()).use { zip ->
+                        zip.putNextEntry(ZipEntry("doc.kml"))
+                        val packageResources = pointPackage(points, zip)
                         zip.closeEntry()
+                        for ((path, openStream) in packageResources.resources) {
+                            zip.putNextEntry(ZipEntry(path))
+                            openStream().buffered().use { it.copyTo(zip, bufferSize = 16 * 1024) }
+                            zip.closeEntry()
+                        }
+                        packageResources
                     }
                 }
-                val checked = KmzParser(out.name).parse(out.readBytes()).objects
-                check(checked.size == points.size && checked.all { it is GeoObject.Waypoint }) {
-                    "point KMZ round trip changed the waypoint count"
-                }
+                validatePointKmz(out, points.size, packageData.resources.keys)
                 files += out
                 entries += ExportEntry(out, target)
             } catch (error: Exception) {

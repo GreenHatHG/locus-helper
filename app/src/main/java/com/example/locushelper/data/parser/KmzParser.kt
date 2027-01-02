@@ -4,6 +4,7 @@ import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.KmlSource
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.util.zip.ZipInputStream
 
 /**
@@ -20,7 +21,7 @@ class KmzParser(private val sourceName: String) {
         val objects = mutableListOf<GeoObject>()
         val warnings = mutableListOf<String>()
         var documentName: String? = null
-        val kmlFiles = linkedMapOf<String, ByteArray>()
+        val kmlFiles = linkedMapOf<String, File>()
         val attachments = linkedMapOf<String, ByteArray>()
 
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
@@ -28,7 +29,7 @@ class KmzParser(private val sourceName: String) {
                 val entry = zip.nextEntry ?: break
                 if (!entry.isDirectory) {
                     if (entry.name.endsWith(".kml", ignoreCase = true)) {
-                        kmlFiles[entry.name] = zip.readBytes()
+                        kmlFiles[entry.name] = spoolKml(zip)
                     } else {
                         attachments[entry.name] = zip.readBytes()
                     }
@@ -38,8 +39,9 @@ class KmzParser(private val sourceName: String) {
         }
         if (kmlFiles.isEmpty()) throw ParseException("KMZ contains no .kml file")
         val remoteMediaUrls = linkedSetOf<String>()
-        for ((entry, kml) in kmlFiles) {
-            val inner = KmlParser("${sourceName}!/$entry").parse(KmlSource(kml.decodeToString(), entry, attachments))
+        for ((entry, file) in kmlFiles) {
+            val temporarySource = KmlSource(file, entry, attachments)
+            val inner = KmlParser("${sourceName}!/$entry").parse(temporarySource)
             objects += inner.objects
             warnings += inner.warnings.map { "[$entry] $it" }
             remoteMediaUrls += inner.remoteMediaUrls

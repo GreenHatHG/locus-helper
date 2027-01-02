@@ -1,11 +1,12 @@
 package com.example.locushelper.data.model
 
+import java.io.File
 import java.time.Instant
 
-data class LocalImage(val path: String, val file: java.io.File)
-data class DownloadedMedia(val path: String, val file: java.io.File)
+data class LocalImage(val path: String, val file: File)
+data class DownloadedMedia(val path: String, val file: File)
 data class KmlSource(
-    val xml: String,
+    val file: File,
     val entry: String? = null,
     val resources: Map<String, ByteArray> = emptyMap(),
 )

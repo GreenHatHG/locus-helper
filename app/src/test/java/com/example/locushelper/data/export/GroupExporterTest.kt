@@ -73,7 +73,7 @@ class GroupExporterTest {
 
         val result = GroupExporter().export(c, outDir)
 
-        assertTrue(result.errors.isEmpty())
+        assertTrue("${result.errors}", result.errors.isEmpty())
         // Track file + point KMZ (original passthrough, not a rebuilt GPX).
         assertEquals(2, result.files.size)
         val pointFile = result.files.single { it.name.endsWith(".kmz") }
@@ -81,8 +81,8 @@ class GroupExporterTest {
         val doc = zip.getInputStream(zip.getEntry("doc.kml")).readBytes().decodeToString()
         val photo = zip.getInputStream(zip.getEntry("files/a.jpg")).readBytes()
         zip.close()
-        assertTrue(!doc.contains("gx:Track"))
-        assertTrue(doc.contains("<![CDATA[<div><img src=\"files/a.jpg\" /></div>]]>"))
+        assertTrue("$doc", !doc.contains("gx:Track"))
+        assertTrue("$doc", doc.contains("&lt;div&gt;&lt;img src=\"files/a.jpg\" /&gt;&lt;/div&gt;"))
         assertEquals("jpegbytes", photo.decodeToString())
         val parsed = KmzParser("t").parse(pointFile.readBytes())
         assertEquals(listOf("营地", "起点"), parsed.objects.map { it.name })

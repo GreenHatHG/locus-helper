@@ -9,7 +9,7 @@ import com.example.locushelper.data.model.KmlSource
 import com.example.locushelper.data.model.TrackSegment
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
-import java.io.StringReader
+import java.io.File
 import java.io.Reader
 import java.time.Instant
 
@@ -31,7 +31,15 @@ class KmlParser(private val sourceName: String) {
     private var placemarkIndex = 0
     private var pointIndex = 0
 
-    fun parse(reader: Reader): GeoFile = parse(KmlSource(reader.readText()))
+    fun parse(reader: Reader): GeoFile {
+        val file = File.createTempFile("locus-kml-", ".kml")
+        try {
+            file.bufferedWriter().use { writer -> reader.copyTo(writer) }
+            return parse(KmlSource(file))
+        } finally {
+            file.delete()
+        }
+    }
 
     internal fun parse(source: KmlSource): GeoFile {
         this.source = source
@@ -41,12 +49,15 @@ class KmlParser(private val sourceName: String) {
         val parser = XmlPullParserFactory.newInstance().apply {
             isNamespaceAware = true
         }.newPullParser()
-        parser.setInput(StringReader(source.xml))
+        val reader = source.file.reader()
+        parser.setInput(reader)
+        try {
         val objects = mutableListOf<GeoObject>()
         var rootSeen = false
 
         var event = parser.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
+            if (event == XmlPullParser.DOCDECL) throw ParseException("KML document types are not supported", parser.lineNumber)
             if (event == XmlPullParser.START_TAG && parser.depth == 1) {
                 if (parser.name == "kml") rootSeen = true
             }
@@ -65,6 +76,9 @@ class KmlParser(private val sourceName: String) {
             remoteMediaUrls = objects.filterIsInstance<GeoObject.Waypoint>()
                 .flatMap { HtmlImages.urls(it.point.desc.orEmpty()) }.distinct(),
         )
+        } finally {
+            reader.close()
+        }
     }
 
     /** Children shared by `<kml>` top level and `<Document>`. */
