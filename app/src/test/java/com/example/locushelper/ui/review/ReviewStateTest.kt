@@ -4,7 +4,9 @@ import com.example.locushelper.data.classifier.Classifier
 import com.example.locushelper.data.model.GeoPoint
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.TrackSegment
-import org.junit.Assert.assertArrayEquals
+import com.example.locushelper.data.model.KmlPointRef
+import com.example.locushelper.data.model.KmlSource
+import com.example.locushelper.data.model.LocalImage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -110,24 +112,17 @@ class ReviewStateTest {
     }
 
     @Test
-    fun `toClassification keeps rawKml and attachments for the point kmz passthrough`() {
-        // Without this, KMZ sources degrade to plain GPX point files on the device,
-        // where export runs through review.toClassification(), not classify() directly.
-        val raw = "<kml>doc</kml>".toByteArray()
-        val att = mapOf("files/a.jpg" to "jpeg".toByteArray())
-        val state = ReviewState.fromClassification(
-            Classifier.Classification(
-                groups = listOf(
-                    Classifier.RouteGroup(
-                        id = "t.kmz#0", name = "北线", lines = listOf(trk("北线轨迹")),
-                        points = listOf(wp("起点")), folderPath = emptyList(),
-                        sourceName = "t.kmz", attachments = att, rawKml = raw,
-                    ),
-                ),
-            ),
+    fun `moving a waypoint preserves its KML source and downloaded image`() {
+        val image = LocalImage("files/remote.png", byteArrayOf(1, 2))
+        val waypoint = wp("起点", 1.0).copy(
+            kml = KmlPointRef(KmlSource("<kml/>", "nested/doc.kml"), 1, 1),
+            downloadedImages = mapOf("https://example.com/image" to image),
         )
-        val back = state.toClassification().groups[0]
-        assertArrayEquals(raw, back.rawKml)
-        assertEquals(att, back.attachments)
+        val groups = classification.groups.toMutableList()
+        groups[0] = groups[0].copy(points = listOf(waypoint))
+        val state = ReviewState.fromClassification(Classifier.Classification(groups))
+        val result = state.unassign(groups[0].id, waypoint).assign(groups[1].id, waypoint).toClassification()
+        assertEquals(emptyList<GeoObject.Waypoint>(), result.groups[0].points)
+        assertEquals(waypoint, result.groups[1].points.single())
     }
 }
