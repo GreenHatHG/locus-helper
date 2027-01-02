@@ -6,6 +6,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -52,14 +53,27 @@ class KmzParserTest {
     }
 
     @Test
-    fun `non-kml resources are kept as attachments and counted`() {
-        val file = KmzParser("test.kmz")
-            .parse(kmz("doc.kml" to pointKml, "files/icon.png" to "fakepng", "files/img.jpg" to "x"))
+    fun `parses KMZ from a streaming input`() {
+        val file = KmzParser("test.kmz").parse(kmz("doc.kml" to pointKml).inputStream())
 
-        assertEquals(1, file.objects.size)
-        assertEquals(listOf("files/icon.png", "files/img.jpg"), file.attachments.keys.toList())
-        assertEquals("fakepng", file.attachments["files/icon.png"]!!.decodeToString())
-        assertTrue(file.warnings.single().contains("2 non-KML resource file(s)"))
+        assertEquals(listOf("起点"), file.objects.map { it.name })
+    }
+
+    @Test
+    fun `non-kml resources are kept as attachments and counted`() {
+        val cache = kotlin.io.path.createTempDirectory("kmz-test-").toFile()
+        try {
+            val file = KmzParser("test.kmz", cache)
+                .parse(kmz("doc.kml" to pointKml, "files/icon.png" to "fakepng", "files/img.jpg" to "x"))
+
+            assertEquals(1, file.objects.size)
+            assertEquals(listOf("files/icon.png", "files/img.jpg"), file.attachments.keys.toList())
+            assertEquals("fakepng", file.attachments["files/icon.png"]!!.readText())
+            assertTrue(file.attachments.values.all { it.parentFile == cache })
+            assertTrue(file.warnings.single().contains("2 non-KML resource file(s)"))
+        } finally {
+            cache.deleteRecursively()
+        }
     }
 
     @Test

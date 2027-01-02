@@ -3,8 +3,8 @@ package com.example.locushelper.data.parser
 import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.KmlSource
-import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.InputStream
 import java.util.zip.ZipInputStream
 
 /**
@@ -15,23 +15,28 @@ import java.util.zip.ZipInputStream
  * are kept byte-identical in [GeoFile.attachments] so point exports can re-package
  * them; the count is reported via warnings.
  */
-class KmzParser(private val sourceName: String) {
+class KmzParser(
+    private val sourceName: String,
+    private val cacheDir: File? = null,
+) {
 
-    fun parse(bytes: ByteArray): GeoFile {
+    fun parse(bytes: ByteArray): GeoFile = parse(bytes.inputStream())
+
+    fun parse(input: InputStream): GeoFile {
         val objects = mutableListOf<GeoObject>()
         val warnings = mutableListOf<String>()
         var documentName: String? = null
         val kmlFiles = linkedMapOf<String, File>()
-        val attachments = linkedMapOf<String, ByteArray>()
+        val attachments = linkedMapOf<String, File>()
 
-        ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+        ZipInputStream(input).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 if (!entry.isDirectory) {
                     if (entry.name.endsWith(".kml", ignoreCase = true)) {
-                        kmlFiles[entry.name] = spoolKml(zip)
+                        kmlFiles[entry.name] = spoolKml(zip, cacheDir)
                     } else {
-                        attachments[entry.name] = zip.readBytes()
+                        attachments[entry.name] = spoolResource(zip, cacheDir)
                     }
                 }
                 zip.closeEntry()
@@ -58,5 +63,16 @@ class KmzParser(private val sourceName: String) {
             attachments = attachments,
             remoteMediaUrls = remoteMediaUrls.toList(),
         )
+    }
+
+    private fun spoolResource(input: InputStream, directory: File?): File {
+        val file = File.createTempFile("locus-resource-", ".bin", directory)
+        try {
+            file.outputStream().buffered().use { output -> input.copyTo(output) }
+            return file
+        } catch (error: Exception) {
+            file.delete()
+            throw error
+        }
     }
 }

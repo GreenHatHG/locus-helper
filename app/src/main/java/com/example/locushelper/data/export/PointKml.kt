@@ -9,7 +9,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 import org.xmlpull.v1.XmlSerializer
 import org.xml.sax.InputSource
 import org.xml.sax.SAXException
-import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.StringReader
@@ -20,10 +20,10 @@ import javax.xml.transform.TransformerFactory
 import javax.xml.transform.dom.DOMSource
 import javax.xml.transform.stream.StreamResult
 
-internal class PointPackage(val resources: Map<String, () -> InputStream>)
+internal class PointPackage(val resources: Map<String, File>)
 
 internal fun pointPackage(points: List<Waypoint>, output: OutputStream): PointPackage {
-    val resources = linkedMapOf<String, () -> InputStream>()
+    val resources = linkedMapOf<String, File>()
     val bySource = points.groupBy { it.kml?.source }
     val serializer = XmlPullParserFactory.newInstance().newSerializer()
     serializer.setOutput(output, "UTF-8")
@@ -41,7 +41,7 @@ internal fun pointPackage(points: List<Waypoint>, output: OutputStream): PointPa
         val paths = source.resources.keys.filter(::safeEntry).associateWith {
             (if (prefix == null) "" else "resources/$prefix/") + it
         }
-        for ((before, after) in paths) resources[after] = { ByteArrayInputStream(source.resources.getValue(before)) }
+        for ((before, after) in paths) resources[after] = source.resources.getValue(before)
         val wanted = selected.groupBy { it.kml!!.placemark }
         var placemarkIndex = 0
         var exported = 0
@@ -105,7 +105,7 @@ internal fun pointPackage(points: List<Waypoint>, output: OutputStream): PointPa
         check(exported == selected.size) { "Could not match all selected KML waypoints" }
         for (image in selected.flatMap { it.downloadedImages.values }) {
             if (image.path.startsWith("files/") && safeEntry(image.path) && image.file.isFile) {
-                resources[image.path] = { image.file.inputStream() }
+                resources[image.path] = image.file
             }
         }
     }

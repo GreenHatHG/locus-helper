@@ -29,7 +29,7 @@ data class ReviewState(
         val selected: Boolean = true,
         val stats: RouteStats = RouteStats(),
         val shape: RouteShapeResult? = null,
-        val attachments: Map<String, ByteArray> = emptyMap(),
+        val attachments: Map<String, java.io.File> = emptyMap(),
         val downloadedImages: Map<String, com.example.locushelper.data.model.DownloadedMedia> = emptyMap(),
         val remoteMediaUrls: List<String> = emptyList(),
     ) {

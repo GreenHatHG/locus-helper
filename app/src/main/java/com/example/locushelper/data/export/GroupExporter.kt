@@ -77,9 +77,9 @@ class GroupExporter @Inject constructor() {
                         zip.putNextEntry(ZipEntry("doc.kml"))
                         val packageResources = pointPackage(points, zip)
                         zip.closeEntry()
-                        for ((path, openStream) in packageResources.resources) {
+                        for ((path, resource) in packageResources.resources) {
                             zip.putNextEntry(ZipEntry(path))
-                            openStream().buffered().use { it.copyTo(zip, bufferSize = 16 * 1024) }
+                            resource.inputStream().buffered().use { it.copyTo(zip, bufferSize = 16 * 1024) }
                             zip.closeEntry()
                         }
                         packageResources

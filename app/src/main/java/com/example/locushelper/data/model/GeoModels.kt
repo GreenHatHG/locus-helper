@@ -8,7 +8,7 @@ data class DownloadedMedia(val path: String, val file: File)
 data class KmlSource(
     val file: File,
     val entry: String? = null,
-    val resources: Map<String, ByteArray> = emptyMap(),
+    val resources: Map<String, File> = emptyMap(),
 )
 data class KmlPointRef(val source: KmlSource, val placemark: Int, val point: Int)
 
@@ -50,6 +50,6 @@ data class GeoFile(
     val objects: List<GeoObject>,
     val documentName: String? = null,
     val warnings: List<String> = emptyList(),
-    val attachments: Map<String, ByteArray> = emptyMap(),
+    val attachments: Map<String, File> = emptyMap(),
     val remoteMediaUrls: List<String> = emptyList(),
 )

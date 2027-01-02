@@ -3,6 +3,7 @@ package com.example.locushelper.data.classifier
 import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.GeoPoint
+import java.io.File
 import kotlin.math.cos
 
 /**
@@ -28,7 +29,7 @@ class Classifier {
         val points: List<GeoObject.Waypoint>,
         val folderPath: List<String>,
         val sourceName: String,
-        val attachments: Map<String, ByteArray> = emptyMap(),
+        val attachments: Map<String, File> = emptyMap(),
         val remoteMediaUrls: List<String> = emptyList(),
         val downloadedImages: Map<String, com.example.locushelper.data.model.DownloadedMedia> = emptyMap(),
     )

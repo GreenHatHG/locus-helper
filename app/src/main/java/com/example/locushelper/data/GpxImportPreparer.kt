@@ -82,7 +82,7 @@ class GpxImportPreparer(private val context: Context) {
      * obsolete (the automation service reads paths from prefs, which get overwritten).
      */
     fun clearStaleImports() {
-        context.cacheDir.listFiles { f -> f.name.startsWith("import-") || f.name.startsWith("locus-kml-") }
+        context.cacheDir.listFiles { f -> f.name.startsWith("import-") || f.name.startsWith("locus-kml-") || f.name.startsWith("locus-resource-") }
             ?.forEach { it.delete() }
     }
 
@@ -95,12 +95,16 @@ class GpxImportPreparer(private val context: Context) {
                 input.use { stream -> source.outputStream().buffered().use(stream::copyTo) }
                 KmlParser(name).parse(KmlSource(source))
             }
+            name.endsWith(".kmz", ignoreCase = true) -> {
+                val content = context.contentResolver.openInputStream(uri)
+                    ?: return FileStatus.Failed("无法读取文件内容")
+                content.use { KmzParser(name, context.cacheDir).parse(it) }
+            }
             else -> {
                 val content = context.contentResolver.openInputStream(uri)
                     ?: return FileStatus.Failed("无法读取文件内容")
                 val bytes = content.use { it.readBytes() }
                 when {
-                    name.endsWith(".kmz", ignoreCase = true) -> KmzParser(name).parse(bytes)
                     name.endsWith(".gpx", ignoreCase = true) ->
                         GpxParser(name).parse(ByteArrayInputStream(bytes).reader())
                     else -> throw IllegalArgumentException("不支持的文件类型（需要 .gpx / .kml / .kmz）")
