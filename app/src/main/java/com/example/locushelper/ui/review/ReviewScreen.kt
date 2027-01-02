@@ -21,8 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,7 +56,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,8 +73,6 @@ import com.example.locushelper.ui.automation.AutomationLauncher
 import com.example.locushelper.ui.components.DockedBottomBar
 import com.example.locushelper.ui.components.GroupSectionHeader
 import com.example.locushelper.ui.components.LocusPrimaryButton
-import com.example.locushelper.ui.components.AttachmentStats
-import com.example.locushelper.ui.components.RemoteAttachmentInfoSheet
 import com.example.locushelper.ui.theme.LocusTheme
 import java.io.File
 
@@ -92,6 +87,7 @@ fun ReviewScreen(
     viewModel: ImportViewModel,
     onBack: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
+    onCheckAttachments: () -> Unit,
 ) {
     val context = LocalContext.current
     val state by viewModel.state.collectAsState()
@@ -100,7 +96,6 @@ fun ReviewScreen(
     var assignTarget by remember { mutableStateOf<GeoObject.Waypoint?>(null) }
     var showA11yWarning by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
     val prefs = remember {
         context.getSharedPreferences(LocusAutomationService.PREFS_NAME, Context.MODE_PRIVATE)
     }
@@ -198,7 +193,7 @@ fun ReviewScreen(
                         !state.exporting && state.hasParsedFiles,
                     onClick = {
                         if (accessibilityEnabled) {
-                            viewModel.confirmSelection(File(context.cacheDir, "groups"))
+                            onCheckAttachments()
                         } else {
                             showA11yWarning = true
                         }
@@ -240,15 +235,6 @@ fun ReviewScreen(
             item(key = "group_header") {
                 GroupSectionHeader(
                     totalCount = state.review.groups.size,
-                    warningGroupCount = state.review.groups.count { it.hasRemoteOnlyWarning },
-                    onJumpToFirstWarning = {
-                        val idx = state.review.groups.indexOfFirst { it.hasRemoteOnlyWarning }
-                        if (idx >= 0) {
-                            coroutineScope.launch {
-                                listState.animateScrollToItem(3 + idx)
-                            }
-                        }
-                    },
                     modifier = Modifier.padding(top = 6.dp, start = 2.dp, end = 2.dp),
                 )
             }
@@ -256,7 +242,6 @@ fun ReviewScreen(
             items(state.review.groups, key = { it.id }) { group ->
                 val card = remember(group) { group.toRouteCardUi() }
                 var expanded by remember(group.id) { mutableStateOf(false) }
-                var sheetGroup by remember(group.id) { mutableStateOf<ReviewState.GroupUi?>(null) }
                 RouteGroupRichCard(
                     item = card,
                     isExpanded = expanded,
@@ -264,19 +249,7 @@ fun ReviewScreen(
                     onEditClick = { renameTarget = group },
                     onToggleExpand = { expanded = !expanded },
                     onUnassignWaypoint = { viewModel.unassignPoint(group.id, it) },
-                    onShowRemoteAttachmentSheet = { sheetGroup = group },
                 )
-                sheetGroup?.let { sheetTarget ->
-                    RemoteAttachmentInfoSheet(
-                        groupTitle = sheetTarget.name,
-                        totalStats = AttachmentStats(
-                            localCount = sheetTarget.attachments.size,
-                            remoteCount = sheetTarget.remoteMediaUrls.size,
-                        ),
-                        tracks = card.toAttachmentTrackItems(),
-                        onDismiss = { sheetGroup = null },
-                    )
-                }
             }
 
             if (state.review.unassigned.isNotEmpty()) {

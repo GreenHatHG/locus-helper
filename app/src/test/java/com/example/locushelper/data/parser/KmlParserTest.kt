@@ -266,7 +266,7 @@ class KmlTwoBuluTest {
             listOf("https://down-files.2bulu.com/f/dn1?downParams=abc"),
             file.remoteMediaUrls,
         )
-        assertTrue(file.warnings.any { "remote media URL" in it })
+        assertTrue(file.warnings.none { "remote media URL" in it })
     }
 
     @Test

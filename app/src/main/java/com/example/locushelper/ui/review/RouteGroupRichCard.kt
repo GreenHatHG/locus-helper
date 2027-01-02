@@ -81,9 +81,6 @@ import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.GeoPoint
 import com.example.locushelper.data.stats.RouteShapeAnalyzer
 import com.example.locushelper.data.stats.RouteStatsCalculator
-import com.example.locushelper.ui.components.AttachmentStats
-import com.example.locushelper.ui.components.RemoteAttachmentBadge
-import com.example.locushelper.ui.components.TrackAttachmentItemUi
 import com.example.locushelper.ui.theme.LocusTheme
 import java.text.NumberFormat
 import java.util.Locale
@@ -110,9 +107,6 @@ data class RouteCardUi(
     val elevationGainM: Int?,
     val elevationLossM: Int?,
     val isSelected: Boolean,
-    /** File-level attachment totals of the source file (same for every track). */
-    val remoteLinkCount: Int = 0,
-    val localMediaCount: Int = 0,
 )
 
 data class TrackFileItemUi(
@@ -121,8 +115,6 @@ data class TrackFileItemUi(
     val trackName: String,
     val distanceKm: Double,
     val elevationGainM: Int,
-    /** True when the source file's media are remote URLs only (no local files). */
-    val hasRemoteOnlyAttachments: Boolean = false,
 )
 
 data class WaypointItemUi(
@@ -166,7 +158,6 @@ fun ReviewState.GroupUi.toRouteCardUi(): RouteCardUi {
                 trackName = line.name ?: "轨迹 ${index + 1}",
                 distanceKm = (s.distanceMeters ?: 0.0) / 1000,
                 elevationGainM = s.elevationGainMeters?.roundToInt() ?: 0,
-                hasRemoteOnlyAttachments = remoteMediaUrls.isNotEmpty(),
             )
         },
         waypoints = points.map { wp ->
@@ -185,30 +176,8 @@ fun ReviewState.GroupUi.toRouteCardUi(): RouteCardUi {
         elevationGainM = stats.elevationGainMeters?.takeIf { it >= 5.0 }?.roundToInt(),
         elevationLossM = stats.elevationLossMeters?.takeIf { it >= 5.0 }?.roundToInt(),
         isSelected = selected,
-        remoteLinkCount = remoteMediaUrls.size,
-        localMediaCount = attachments.size,
     )
 }
-
-/**
- * Builds the V2 attachment breakdown rows for the info sheet / expanded file section:
- * one [TrackAttachmentItemUi] per track, with the same color as the thumbnail dot.
- */
-@Composable
-fun RouteCardUi.toAttachmentTrackItems(): List<TrackAttachmentItemUi> =
-    trackFiles.mapIndexed { index, file ->
-        val fileStats = AttachmentStats(
-            localCount = localMediaCount,
-            remoteCount = remoteLinkCount,
-        )
-        TrackAttachmentItemUi(
-            id = "$id-$index",
-            name = file.trackName,
-            color = trackColorAt(index),
-            summaryText = statText(file),
-            attachments = fileStats,
-        )
-    }
 
 // 2nd/3rd track accents are fixed so thumbnail lines and file-list dots always match;
 // the 1st track uses the theme primary.
@@ -228,7 +197,6 @@ fun RouteGroupRichCard(
     onEditClick: () -> Unit,
     onToggleExpand: () -> Unit,
     onUnassignWaypoint: (GeoObject.Waypoint) -> Unit,
-    onShowRemoteAttachmentSheet: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = LocusTheme.colors
@@ -340,12 +308,6 @@ fun RouteGroupRichCard(
                             )
                         }
 
-                        if (item.trackFiles.any { it.hasRemoteOnlyAttachments }) {
-                            RemoteAttachmentBadge(
-                                remoteLinkCount = item.remoteLinkCount,
-                                onClick = onShowRemoteAttachmentSheet,
-                            )
-                        }
                     }
                 }
 

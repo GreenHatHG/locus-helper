@@ -13,13 +13,18 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.example.locushelper.ui.components.AttachmentCheckScreen
 import com.example.locushelper.ui.home.HomeScreen
 import com.example.locushelper.ui.review.ImportViewModel
 import com.example.locushelper.ui.review.ReviewScreen
+import java.io.File
 import com.example.locushelper.ui.theme.LocusHelperTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -54,8 +59,26 @@ class MainActivity : ComponentActivity() {
             composable(Routes.HOME) {
                 HomeScreen(
                     viewModel = viewModel,
-                    onStartReview = { navController.navigate(Routes.REVIEW) },
+                    onStartReview = {
+                        navController.navigate(Routes.REVIEW) { launchSingleTop = true }
+                    },
                 )
+            }
+            composable(Routes.ATTACHMENTS) {
+                val state by viewModel.state.collectAsState()
+                AttachmentCheckScreen(
+                    state = state.attachmentCheck,
+                    onDownload = viewModel::downloadAttachments,
+                    onContinue = {
+                        viewModel.confirmSelection(File(cacheDir, "groups"))
+                        navController.popBackStack(Routes.REVIEW, inclusive = false)
+                    },
+                    onCancel = viewModel::cancelDownload,
+                    onBack = { navController.popBackStack() },
+                )
+                LaunchedEffect(state.hasParsedFiles) {
+                    if (!state.hasParsedFiles) navController.popBackStack(Routes.HOME, inclusive = false)
+                }
             }
             composable(Routes.REVIEW) {
                 ReviewScreen(
@@ -64,6 +87,13 @@ class MainActivity : ComponentActivity() {
                     onOpenAccessibilitySettings = {
                         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     },
+                    onCheckAttachments = {
+                        if (viewModel.openAttachmentCheck()) {
+                            navController.navigate(Routes.ATTACHMENTS) { launchSingleTop = true }
+                        } else {
+                            viewModel.confirmSelection(File(cacheDir, "groups"))
+                        }
+                    },
                 )
             }
         }
@@ -71,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
     private object Routes {
         const val HOME = "home"
+        const val ATTACHMENTS = "attachments"
         const val REVIEW = "review"
     }
 }

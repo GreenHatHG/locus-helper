@@ -333,7 +333,7 @@ private fun HomeEmptyState(
                 modifier = Modifier.size(14.dp),
             )
             Text(
-                text = "全程本地离线处理，绝不修改原文件",
+                text = "本地整理，附件可按需联网下载",
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.textTertiary,
             )
