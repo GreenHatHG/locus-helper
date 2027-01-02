@@ -1,11 +1,15 @@
 package com.example.locushelper.data.parser
 
+import com.example.locushelper.data.media.HtmlImages
 import com.example.locushelper.data.model.GeoFile
 import com.example.locushelper.data.model.GeoObject
 import com.example.locushelper.data.model.GeoPoint
+import com.example.locushelper.data.model.KmlPointRef
+import com.example.locushelper.data.model.KmlSource
 import com.example.locushelper.data.model.TrackSegment
 import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserFactory
+import java.io.StringReader
 import java.io.Reader
 import java.time.Instant
 
@@ -23,14 +27,21 @@ class KmlParser(private val sourceName: String) {
 
     private val warnings = mutableListOf<String>()
     private var documentName: String? = null
-    private val remoteMediaUrls = mutableListOf<String>()
+    private lateinit var source: KmlSource
+    private var placemarkIndex = 0
+    private var pointIndex = 0
 
-    fun parse(reader: Reader): GeoFile {
+    fun parse(reader: Reader): GeoFile = parse(KmlSource(reader.readText()))
+
+    internal fun parse(source: KmlSource): GeoFile {
+        this.source = source
+        placemarkIndex = 0
+        warnings.clear()
+        documentName = null
         val parser = XmlPullParserFactory.newInstance().apply {
             isNamespaceAware = true
         }.newPullParser()
-        parser.setInput(reader)
-
+        parser.setInput(StringReader(source.xml))
         val objects = mutableListOf<GeoObject>()
         var rootSeen = false
 
@@ -45,16 +56,14 @@ class KmlParser(private val sourceName: String) {
             event = parser.next()
         }
         if (!rootSeen) throw ParseException("not a KML document: missing <kml> root")
-        if (remoteMediaUrls.isNotEmpty()) {
-            warnings += "${remoteMediaUrls.size} remote media URL(s) in placemark descriptions; " +
-                "no local images/videos in the file, so they may not survive the Locus import"
-        }
         return GeoFile(
             sourceName = sourceName,
             objects = objects,
             documentName = documentName,
             warnings = warnings.toList(),
-            remoteMediaUrls = remoteMediaUrls.toList(),
+            attachments = source.resources,
+            remoteMediaUrls = objects.filterIsInstance<GeoObject.Waypoint>()
+                .flatMap { HtmlImages.urls(it.point.desc.orEmpty()) }.distinct(),
         )
     }
 
@@ -151,6 +160,8 @@ class KmlParser(private val sourceName: String) {
     }
 
     private fun parsePlacemark(parser: XmlPullParser, out: MutableList<GeoObject>) {
+        placemarkIndex++
+        pointIndex = 0
         var name: String? = null
         var desc: String? = null
         val geometries = mutableListOf<GeoObject>()
@@ -160,17 +171,19 @@ class KmlParser(private val sourceName: String) {
             if (event == XmlPullParser.START_TAG) {
                 when (parser.name) {
                     "name" -> name = parser.nextTextOrNull()
-                    "description" -> desc = parser.nextTextOrNull()
+                    "description" -> desc = parser.nextTextOrNull(keepHtml = true)
                     else -> dispatchGeometryChild(parser, name, desc, geometries)
                 }
             }
             event = parser.next()
         }
-        desc?.let { collectMediaUrls(it) }
         if (geometries.size > 1) {
             warnings += "Placemark '${name ?: "?"}' contains ${geometries.size} geometries; split into separate objects"
         }
-        out += geometries
+        out += geometries.map { geometry ->
+            if (geometry is GeoObject.Waypoint) geometry.copy(point = geometry.point.copy(name = name, desc = desc))
+            else geometry
+        }
     }
 
     private fun parseMultiGeometry(
@@ -205,6 +218,7 @@ class KmlParser(private val sourceName: String) {
     private fun parseGeometry(parser: XmlPullParser, name: String?, desc: String?): GeoObject? =
         when (parser.name) {
             "Point" -> {
+                val ref = KmlPointRef(source, placemarkIndex, ++pointIndex)
                 val tuple = readCoordinatesText(parser, "Point")
                     ?.let { parseCoordinates(it, "Point", parser.lineNumber) }?.firstOrNull()
                 if (tuple == null) {
@@ -213,6 +227,7 @@ class KmlParser(private val sourceName: String) {
                 } else {
                     GeoObject.Waypoint(
                         GeoPoint(lat = tuple.lat, lon = tuple.lon, ele = tuple.ele, name = name, desc = desc),
+                        kml = ref,
                     )
                 }
             }
@@ -316,15 +331,6 @@ class KmlParser(private val sourceName: String) {
             null
         }
 
-    /**
-     * Collects http(s) links from placemark descriptions. 2bulu exports embed photo
-     * URLs (often inside CDATA HTML); a file whose media are links only carries no
-     * local images, so the UI can remind the user media may not survive the import.
-     */
-    private fun collectMediaUrls(text: String) {
-        URL_REGEX.findAll(text).forEach { remoteMediaUrls += it.value }
-    }
-
     private fun warnSkipped(kind: String, name: String?) {
         warnings += "Placemark '${name ?: "?"}' has <$kind> without coordinates; skipped"
     }
@@ -350,7 +356,7 @@ class KmlParser(private val sourceName: String) {
  * collect child text, and warn once about the embedded tags instead of
  * failing the whole file.
  */
-    private fun XmlPullParser.nextTextOrNull(): String? {
+    private fun XmlPullParser.nextTextOrNull(keepHtml: Boolean = false): String? {
         val startDepth = depth
         val sb = StringBuilder()
         val embedded = LinkedHashSet<String>()
@@ -358,21 +364,36 @@ class KmlParser(private val sourceName: String) {
             while (true) {
                 when (val event = next()) {
                     XmlPullParser.TEXT, XmlPullParser.CDSECT -> sb.append(text)
-                    XmlPullParser.START_TAG -> embedded += name
-                    XmlPullParser.END_TAG -> if (depth == startDepth) break
+                    XmlPullParser.START_TAG -> {
+                        embedded += name
+                        if (keepHtml) {
+                            sb.append('<').append(name)
+                            for (i in 0 until attributeCount) {
+                                sb.append(' ').append(getAttributeName(i)).append("=\"")
+                                    .append(escapeHtml(getAttributeValue(i))).append('"')
+                            }
+                            sb.append('>')
+                        }
+                    }
+                    XmlPullParser.END_TAG -> {
+                        if (depth == startDepth) break
+                        if (keepHtml && name.lowercase() !in htmlVoidTags) sb.append("</").append(name).append('>')
+                    }
                 }
             }
         } catch (e: java.io.IOException) {
             throw ParseException("malformed XML: ${e.message}", lineNumber)
         }
         if (embedded.isNotEmpty()) {
-            warnings += "ignored embedded <${embedded.joinToString("> <")}> markup in text element"
+            warnings += "${if (keepHtml) "kept" else "ignored"} embedded <${embedded.joinToString("> <")}> markup in text element"
         }
         return sb.toString().trim().takeIf { it.isNotEmpty() }
     }
 
     private companion object {
         val WHITESPACE = Regex("\\s+")
-        val URL_REGEX = Regex("https?://[\\w./?=&%#+:-]+", RegexOption.IGNORE_CASE)
+        val htmlVoidTags = setOf("area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr")
+        fun escapeHtml(text: String): String = text.replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace("\"", "&quot;")
     }
 }
